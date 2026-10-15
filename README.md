@@ -39,10 +39,21 @@ DSH_WEB_NO_VITE=1 HOST=127.0.0.1 PORT=8787 SESSION_TTL_MINUTES=525600 npm start
 
 ### 模组
 
+**给玩家：直接下载现成的 jar**（不用自己编译）
+
+👉 <https://github.com/hutaodog/stockup/releases/latest>
+
+下载 `stockup-1.0.0.jar` 丢进 `.minecraft/mods/` 即可（环境要求：Minecraft **26.2** + Fabric Loader ≥ 0.19.5 + Fabric API + Java 25）。
+
+**自己编译**：
+
 ```bash
 cd mod
 ./gradlew build             # 需要 JDK 25；产物 build/libs/stockup-1.0.0.jar
 ```
+
+> ⚠️ 本仓库的 Gradle wrapper 指向本机已有的发行包（`distributionUrl=file:///F:/gradle-home/dist/gradle-9.7.1-bin.zip`，为了绕开慢网络）。
+> 换机器/CI 上构建时，把它改回官方地址即可：`distributionUrl=https\://services.gradle.org/distributions/gradle-9.7.1-bin.zip`
 
 把 jar 放进玩家 `.minecraft/mods/`，首启会生成 `config/stockup.json`：
 
@@ -119,6 +130,12 @@ npm install --ignore-scripts
 **页面很慢？** 没设 `DSH_WEB_NO_VITE=1`，走了 Vite 开发中间件（图标两千多个文件会显著拖慢）。
 
 **游戏里 HUD 不显示任务？** ① 网页与模组的 UUID 是否同一个（`/stockup status` 对比网页右上角）；② 只显示**当前项目**里你认领过的材料；③ 检查 `baseUrl`/`token`。
+
+**`npm test`（网页端）在别的机器上失败？** 正常 —— 其中一部分用例为了"打真文件"而依赖**本机的真实投影**（如 `F:\ddddddd\单输出12gt.litematic`）和 `F:\电影\新年建筑群\新年建筑群.litematic` 等绝对路径，
+这些测试文件不随仓库分发（版权与体积原因）。要跑全绿，把对应的 `.litematic` 放到相同路径，或自行改掉用例里的路径。
+模组端的 84 个用例是自包含的（网络用 `com.sun.net.httpserver` 打桩），任何机器上都能跑。
+
+**图标没显示？** 仓库不含图标（Mojang 版权）。先在**装了 Minecraft 客户端**的机器上生成：`cd 图标库 && node build.mjs` → `cd ../web && npm run sync-icons` → `npm run build`。
 
 ---
 
