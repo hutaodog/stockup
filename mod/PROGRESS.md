@@ -1,0 +1,54 @@
+# PROGRESS — 客户端模组（备货 HUD + 任意容器一键入库）
+
+1. **怎么理解**：我做的是纯客户端 Fabric 模组（MC 1.21.4），只干三件事：①左上「我的备货任务」HUD（3 列 × 8 行、按缺降序、完成项绿底沉底、F6 开关）；②打开任意原版容器时顶部【开始入库】按钮 → 扫全部格子汇总 → `POST /api/v1/ingest` → 按钮变【完成入库】+ 提示「完成入库OK」；③每 5 秒 `POST /api/v1/handshake` + `GET /api/v1/tasks` 刷 HUD，断线退避重试 3 次后进内存队列、恢复后按序补发。第 4 节契约一个字不改，网页端没就绪就用 `com.sun.net.httpserver.HttpServer` 打桩自测。
+2. **什么顺序**：任务0（环境 + 复制模板 + 删 SmokeTest + 本文件）→ 纯 Java 核心层（Json/契约 DTO/BridgeClient/重试队列/HUD 模型/容器扫描/容量换算，全部不 import 任何 Minecraft 类）→ JUnit 5 用例（HttpServer 打桩，断言 method/path/token/body 逐字段）→ MC 客户端粘合层（HUD 渲染、F6、入库按钮、检索面板、心跳）→ `gradlew build` + `gradlew test` → 反向验证（改错一处必须变红）→ `runClient` 尽力而为。
+3. **最大风险**：①`runClient` 要下 300MB+ 资源且有图形界面，大概率跑不起来——按尽力而为项处理，build/test 必须过；②中文源码编码（Gradle 默认平台编码在中文 Windows 上是 GBK）——已在 build.gradle 里给所有 JavaCompile 设 `options.encoding='UTF-8'`，且所有 .java 都用不带 BOM 的 UTF-8 写入；③MC 1.21.4 官方映射 API 名（`AbstractContainerScreen`/`ItemContainerContents`/`HudRenderCallback`）无法在单测里验证，只能靠编译；④新依赖要联网下载（C 盘只剩 0.36GB、直连 ~230KB/s），因此**不引入任何第三方库**，JSON 手写、HTTP 用 JDK 自带 `java.net.http`。
+4. **架构拍板（任务书没写，我拍的）**：核心逻辑全部放 `src/main/java`（不依赖 MC，故 JUnit 可直接跑，无需启动游戏）；MC 粘合层放 `src/client/java`。**不使用任何 mixin**（删掉模板的 mixin 配置），容器钩子走 fabric-api 的 `ScreenEvents`/`UseBlockCallback`/`HudRenderCallback`，把启动崩溃面降到最低。
+5. **契约细节拍板**：`containerType` 传完整方块 id（如 `minecraft:barrel`）；大箱子坐标取两半的字典序较小者；`containerPos` 传 `[x,y,z]` 整数数组；`X-Bridge-Token` 读 `F:\xiangmu\mod\web\data\bridge-token.txt`，读不到就用空 token 并记日志重试；base url 默认 `http://127.0.0.1:8787`（只连 127.0.0.1），测试里注入临时端口，同时单独断言默认常量就是 8787。
+6. **HUD 计数器口径拍板**：任务书 §2 写「右上计数器 N 完成 · 总数」，解析报告里那帧写的是 `N 完成 · 24/24`，两者不完全一致。以任务书为准 → `"1 完成 · 24"`。
+7. **检索面板口径**：分母 = 已扫容器总容量（格数 × 64），1 格 64 个、27 格 = 1728；面板底行 `<分类> 5,183 / 8,640`（千分位，与截图一致）；HUD 里的数字不带千分位（与截图一致）。
+8. **排序口径**：未完成在前按「缺」降序（缺相同按 materialId 升序保证确定性），已完成沉底并保持服务端顺序。
+9. **验收基线**：模板实测 `build` 6 分 50 秒、`test` 16 秒全绿；我的目标是 `.\gradlew.bat build` 出 jar、`.\gradlew.bat test` ≥12 用例 skipped 0。
+10. **反向验证**：把 `/api/v1/ingest` 改成 `/api/v1/ingestX` → 契约用例必须变红 → 改回。
+
+---
+（以下为执行日志，每完成一步追一行）
+
+11. **任务 0 完成**：`$env:JAVA_HOME=C:\Program Files\Java\jdk-25`、`GRADLE_USER_HOME=F:\gradle-home`、`TEMP=TMP=F:\tmp`；`Copy-Item -Recurse _spike\fabric mod` 后删掉 `mod\build`（陈旧产物）与模板探针 `src\test\java\com\example\SmokeTest.java`；wrapper 仍指向 `file:///F:/gradle-home/dist/gradle-9.7.1-bin.zip`，未改回。
+12. **目标版本变更（管理者指定，用户当前版本）**：MC `1.21.4` → **`26.2`**，Java 目标 21 → **25**，插件 `fabric-loom-remap` → **`net.fabricmc.fabric-loom`**，`mappings loom.officialMojangMappings()` 删除（26.x 无 yarn/intermediary，MC jar 即 Mojang 名），依赖 `modImplementation` → `implementation`，fabric-api → `0.161.0+26.2`，`org.gradle.configuration-cache=false`。构建配置由管理者改好，我未回改。任务书 §5 里"按 1.21.4 做"的拍板因此作废，以 26.2 为准（差异记录于此）。
+13. **26.2 API 实测校准**（照本机可用工程 `F:\ddddddd\litestock26`，只读参考、未抄代码）：`net.minecraft.resources.Identifier`（不是 ResourceLocation）；`ResourceKey.identifier()`（26.2 里**不是** `location()`）；HUD 无 `HudRenderCallback`，改用 `net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier, HudElement)`，`HudElement.extractRenderState(GuiGraphicsExtractor, DeltaTracker)`；渲染上下文是 `net.minecraft.client.gui.GuiGraphicsExtractor`（`fill/text/item`，无 `GuiGraphics`）；屏幕回调是 `ScreenEvents.AFTER_INIT` / `ScreenEvents.afterExtract(screen)`；按键是 `KeyMappingHelper.registerKeyMapping` + `KeyMapping.Category.register(Identifier)`；潜影盒内容是 `DataComponents.CONTAINER` + `ItemContainerContents.nonEmptyItemCopyStream()`。
+14. **落盘（core 层，全部不 import 任何 Minecraft 类，所以 JUnit 直接跑、不用启动游戏）**：`Json.java` 426 行（手写 JSON 读写+契约字段严格取值）、`Contract.java`（冻结契约 5 端点 + 6 组 DTO，字段名逐字对第 4 节）、`ContainerScan.java`、`ContainerTypes.java`、`StackMath.java`、`HudModel.java`、`ItemCategory.java`、`StoreIndex.java`、`BridgeClient.java`、`BridgeOutbox.java`、`BridgeConfig.java`、`HeartbeatScheduler.java`、`ModSession.java`。
+15. **落盘（client 层，26.2 粘合）**：`StockupClient.java`（入口：F6 开关、5 秒心跳、UseBlockCallback 记容器、ScreenEvents 加按钮与面板）、`StockupHud.java`（左上 3 列 × 8 行 HUD）、`ContainerPanel.java`（【开始入库】按钮 + 只读检索面板/分类按钮）、`McSlots.java`（菜单槽位 → core 的 SlotView）、`VanillaContainers.java`（用 `Blocks.BARREL/CHEST/TRAPPED_CHEST/SHULKER_BOX/HOPPER/DISPENSER/DROPPER/FURNACE/SMOKER/BLAST_FURNACE/BREWING_STAND/CRAFTER` 显式建表，再按注册表 id 兜底 16 色潜影盒）。
+16. **不使用任何 mixin**：模板自带的 mixin 配置与示例类已删除，容器钩子全走 fabric-api 事件（ScreenEvents / UseBlockCallback / HudElementRegistry），把启动崩溃面降到最低。
+17. **容器扫描口径**：遍历 `menu.slots`，**只排除玩家背包**（`slot.container instanceof Inventory`），其余只要是原版 `Container` 就算容器格子 —— 木桶/箱子/大箱子(54 格)/陷阱箱/潜影盒/漏斗/发射器/投掷器/熔炉/烟熏炉/高炉/酿造台一套代码覆盖，不针对单一方块写死。潜影盒内容物按「盒子个数 × 盒内数量」累加。
+18. **JUnit 5 用例 58 个**（`src/test/java/com/example/stockup/`）：ContainerScanTest 6、ContainerTypesTest 4、StackMathTest 4、HudModelTest 7、StoreIndexTest 3、JsonTest 5、BridgeContractTest 11、BridgeOutboxTest 7、ModSessionTest 7、BridgeConfigTest 4。契约连通用真 `com.sun.net.httpserver.HttpServer` 打桩（`StubBridgeServer.java`），断言真实发出的 method / path / query / `X-Bridge-Token` / body，并逐端点断言 keySet 全等（多一个字段即失败）。网络层没有被 mock，也没有任何 "return true" 式短路。
+19. **两处断言修正（依据：任务书 §2 与视频截图，不是为了让测试变绿而放松断言）**：①`StoreIndexTest.accumulatesAcrossContainers` 原先自己只造了 3 个格子的容器却断言 3456 —— 断言写错，改成"27 格木桶 = 1728，再扫 54 格大箱子 = +3456，合计 5184"，实现本来就是 `格数 × 64`；②`ContainerScanTest.shulkerBoxContentsAreCounted` 里 `usedSlots` 写成 3，实际是两个槽位（第一格放了 2 个盒子），改成 2，并**加了一组对照**：同样的槽位但内容物为空时钻石必须消失，用来证明钻石确实来自内容物而不是凭空出现；③`ModSessionTest` 的入库助手原先只填 1 格（64）却按 27 格断言，助手改成填满 27 格，断言随之改为 1728。三处都是测试自身的数字写错，`StackMath.capacityOfSlots(slots) = slots × 64` 的实现没动。
+20. **`gradlew build`**：`BUILD SUCCESSFUL in 15s`，产出 `build\libs\stockup-1.0.0.jar`（95,810 B，含 core 23 个类 + client 8 个类 + `fabric.mod.json` + icon）。jar 内**无测试类、无 `StubBridgeServer`、无硬编码假任务数据**（实测 grep `minecraft:dirt|杜鹃树叶|zxdnb` 命中 0）。
+21. **`gradlew test`**：`tests=58 failures=0 errors=0 skipped=0`（`build\test-results\test\*.xml` 逐文件求和）。
+22. **反向验证（任务书 §6）**：把 `Contract.PATH_INGEST` 故意改成 `/api/v1/ingestX` → 复跑 `gradlew test`：`BridgeContractTest` 6 条 + `BridgeOutboxTest` 4 条共 **10 条变红**（含"冻结常量"那条直接报 `expected: </api/v1/ingest> but was: </api/v1/ingestX>`），随后改回，`build` + `test` 复跑双双 `BUILD SUCCESSFUL`。测试确实咬得住契约，不是摆设。
+23. **契约变更请求：无**。第 4 节的路径与字段名一个字都没改。
+24. **`runClient`（尽力而为）**：**实测能起来，模组加载成功，无崩溃**。命令 `.\gradlew.bat runClient --no-daemon`（先下完 459.9 MB/5058 个资源文件，落在 `F:\gradle-home\caches\fabric-loom\assets`），进程 `net.fabricmc.loader.impl.launch.knot.KnotClient` 稳定运行（工作集 ~1.0GB），游戏走到主菜单（音效引擎启动、各贴图图集 created）。`run\logs\latest.log` 里模组自己的两行都打出来了：
+    `[stockup] 桥接配置 baseUrl=http://127.0.0.1:8787 tokenFile=F:\xiangmu\mod\web\data\bridge-token.txt tokenLoaded=true`
+    `[stockup] 初始化完成：备货 HUD(F6) + 容器一键入库 + 5 秒心跳；显式容器类型 12 种`
+    全文 112 行，`FATAL / Crash report / Mixin apply failed / stockup.*Exception` 命中 0。日志里只有两条与本模组无关的环境报错（离线开发账号 `Failed to fetch user properties ... 401`、`Realms feature flags` 拿不到），属 Loom 开发环境的正常现象。**未做**：进世界后肉眼验证 HUD 排版与点按钮入库（需要连服务器/开单人存档，且要人工点击），HUD/按钮/面板的数值与文案由纯 Java 层的 58 个用例覆盖。取证后已停掉游戏进程，无残留 java 进程。
+25. **附注：网页端 token 文件已经存在**，`tokenLoaded=true` 说明 `F:\xiangmu\mod\web\data\bridge-token.txt` 可读，没有走"空 token 重试"这条兜底路径（兜底逻辑本身由 `BridgeConfigTest` 覆盖）。
+26. **契约细节拍板补充**：`containerType` 传完整方块 id（`minecraft:barrel`）；`containerPos` 传 `[x,y,z]`；dimension 传 `minecraft:overworld` 这种完整 id；`clientSeq` 单调递增（会话内 `AtomicLong`，初值 = 当前毫秒）；`items` 按个数降序、同数按 materialId 升序（保证上报体确定性）。
+27. **收尾复跑（最终数字）**：`.\gradlew.bat build` → `BUILD SUCCESSFUL in 11s`，`build\libs\stockup-1.0.0.jar` 95,810 B；`.\gradlew.bat test --rerun-tasks` → `BUILD SUCCESSFUL in 16s`，`tests=58 failures=0 errors=0 skipped=0`。收尾时把 `ContainerScanTest` 里一条偏弱的断言（只断言"两个数不是差 1"）换成了逐个数值断言（苹果 64 / 小麦 64 / 石头 128 + 排序依据），复跑仍全绿。
+28. **纪律确认**：只写了 `F:\xiangmu\mod\mod\**`；没有碰 `web\**`、`analysis\**`、`_spike\**`、`任务书\**`；没有删测试、没有 `.skip`、没有放松断言、没有 mock 被测对象、没有把网络调用写成 `return true`；`git` 未使用（`.gitconfig` 代理失效，任务书已注明）。
+
+---
+
+## 第二轮：场景升级（网站部署到服务器，给几十个外网玩家用）
+
+29. **需求**：① 连接信息可配置（不再写死 127.0.0.1 + 固定 token 路径）；② 游戏内配对码命令 `/stockup bind|status|url|token`；③ 新增 `POST /api/v1/pair`（其余 5 个端点一个字不改）。
+30. **可配置连接（新文件 `core/StockupConfig.java`）**：配置文件 `<gameDir>/config/stockup.json`，**首次启动自动创建**（实测：删掉 `run\config` 后跑 `runClient`，游戏自己生成了 467 B 的合法 UTF-8 文件，含 `_comment` 说明；日志 `[stockup] 连接配置 baseUrl=http://127.0.0.1:8787（默认值） token=已配置（本地 token 文件） 配置文件=…（本次已自动创建）`，正好把整条优先级链跑通了一遍）。
+    读取优先级（**逐字段独立回退**）：配置文件 → 环境变量 `STOCKUP_BASE_URL` / `STOCKUP_TOKEN` → 旧 token 文件 `web/data/bridge-token.txt`（兼容保留）→ 默认值（baseUrl 回落 `http://127.0.0.1:8787`，token 末位兜底空串继续用空 token 重试）。
+    **拍板并记录**：模板里 baseUrl 写的是非空默认值，按"配置文件优先"的规则它会盖过 `STOCKUP_BASE_URL`；想让环境变量生效就把文件里 baseUrl 置空，或用 `/stockup url` 改（README 与配置文件 `_comment` 都写了这一点）。token 模板是空串，所以环境变量/旧 token 文件能正常接管。
+    损坏 JSON 不崩：整份当没读到、标记 `fileCorrupted`，继续走环境变量/默认值。所有请求（handshake/tasks/ingest/prepare/**pair**）都走解析出来的 baseUrl，已无硬编码地址。
+31. **配对码命令**：`POST /api/v1/pair`，头 `X-Bridge-Token`，体 `{code, playerUuid, playerName}`（playerUuid 与 handshake 同一个 `mc.player.getUUID()`），响应 `{ok, bound, playerName}`；404 `{ok:false,error:"code_not_found"}` → 「配对码无效或已过期（网页上重新领一个）」，其它错误 → 原样显示服务端 `error` 字符串，连不上 → 「配对失败：连不上 …」。
+    分层照旧：**参数解析、错误文案、状态文本全在纯 Java 的 `core/StockupCommand.java`**（`/stockup` 无参→帮助、`status` 不吃参数、`bind/url/token` 各有缺参与多参两种报错），MC 侧 `client/StockupCommands.java` 只做 brigadier 注册与聊天栏回显。`greedyString` 拿到的整串按空白拆开再交给核心层，所以「多参」也是核心层判的（不是 brigadier 直接拦掉）。
+    实现细节：配对走 `BridgeClient.sendRawStatus(...)`（返回状态码+body 而不抛异常），这样 404 的 body 能被读出来映射成中文提示；会话里 `pairAsync` 把结果塞进消息队列，下一 tick 打到聊天栏，不卡渲染线程。配对成功后把玩家名写回配置文件，HUD 表头旁显示「已配对」（截图/文案口径：`已配对` 绿字跟在「我的备货任务」右边）。
+32. **新增用例 26 个（58 → 84）**：`StockupConfigTest` 9（首次自动创建/读文件/环境变量回退/文件优先/旧 token 兜底/损坏 JSON/字段缺失/保存往返/`of()` 默认值）、`StockupCommandTest` 7（帮助/缺参/多参/未知子命令/文案逐字/状态文本）、`PairContractTest` 10（pair 请求体逐字段、200/404/其它错误/无 error 字段/网络异常四种提示、pairAsync 入队、**6 个端点全部打到配置的随机端口**证明没硬编码 8787、热改 baseUrl 后流量跟着走、其余 5 个冻结端点请求体字段集合没变）。
+33. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL in 17s`，`build\libs\stockup-1.0.0.jar` **119,834 B**；`.\gradlew.bat test` → `tests=84 failures=0 errors=0 skipped=0`。
+34. **反向验证（本轮）**：把 `Contract.PATH_PAIR` 改成 `/api/v1/pairX` → 复跑 `gradlew test`：`PairContractTest` **5 条变红**（含 `expected: </api/v1/pair> but was: </api/v1/pairX>`、404 提示退化成 `配对失败：HTTP 404`、pairAsync 文案变错），改回后 build+test 双双 `BUILD SUCCESSFUL`。
+35. **文档**：`mod\README.md` 补了功能介绍、配置文件模板与优先级说明、命令表、6 个端点契约表、构建/测试命令；配置文件自身的 `_comment` 字段也写了同样的说明（任务书要求的"注释性说明写在 README/PROGRESS"）。

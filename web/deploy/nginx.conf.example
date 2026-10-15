@@ -1,0 +1,81 @@
+# 方块清单（备货协作台）—— nginx 反向代理样例
+#
+# 架构：Node 服务只监听 127.0.0.1:8787（默认），由本 nginx 对外提供 HTTPS。
+#      Cookie 的 Secure 标志由服务端根据 X-Forwarded-Proto 自动加，所以下面这条头**必须**带上。
+#
+# 用法：
+#   1) 把 stockup.example.com 换成你的域名，证书路径改成你自己的；
+#   2) 拷到 /etc/nginx/conf.d/stockup.conf（或 sites-available + 软链）；
+#   3) nginx -t && systemctl reload nginx
+#   4) 网页端照常 `HOST=127.0.0.1 PORT=8787 npm run dev`（或 pm2/systemd 托管）
+
+upstream stockup_web {
+    server 127.0.0.1:8787;
+    keepalive 16;
+}
+
+# HTTP → HTTPS
+server {
+    listen      80;
+    listen      [::]:80;
+    server_name stockup.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen      443 ssl;
+    listen      [::]:443 ssl;
+    http2       on;
+    server_name stockup.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/stockup.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/stockup.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+
+    # 投影文件可能很大，上传限制给足
+    client_max_body_size 64m;
+    client_body_timeout  300s;
+
+    access_log /var/log/nginx/stockup.access.log;
+    error_log  /var/log/nginx/stockup.error.log;
+
+    location / {
+        proxy_pass         http://stockup_web;
+        proxy_http_version 1.1;
+
+        # —— 这几行是关键：Host / 真实 IP / 协议 ——
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;   # 服务端据此区分「本机直连」与「公网来客」
+        proxy_set_header X-Forwarded-Proto $scheme;                       # https 时服务端给 Cookie 加 Secure
+        proxy_set_header X-Forwarded-Host  $host;
+
+        # WebSocket / SSE 升级（保留；当前接口是 2 秒轮询，将来换推送不用改 nginx）
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        # 大文件上传 / 慢客户端
+        proxy_request_buffering off;
+        proxy_buffering         off;
+        proxy_read_timeout      300s;
+        proxy_send_timeout      300s;
+    }
+
+    # 前端静态产物（如果用 `npm run build` + nginx 直接托管 dist/ 的话；
+    # 用 Node 托管时不需要这段，Node 会自己发 dist 或 Vite 中间件）
+    # location /assets/ {
+    #     alias /srv/stockup/web/dist/assets/;
+    #     expires 30d;
+    #     access_log off;
+    # }
+}
+
+# 可选：只允许内网/办公网访问控制台
+#   在 location / 里加：
+#     allow 10.0.0.0/8;
+#     allow 192.168.0.0/16;
+#     deny  all;
+# 可选：给 /api/v1/ 单独的限流（模组端轮询走这里）
+#   limit_req_zone $binary_remote_addr zone=bridge:10m rate=20r/s;
+#   location /api/v1/ { limit_req zone=bridge burst=40 nodelay; proxy_pass http://stockup_web; ... }

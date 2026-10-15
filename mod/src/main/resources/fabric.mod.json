@@ -1,0 +1,24 @@
+{
+	"schemaVersion": 1,
+	"id": "stockup",
+	"version": "${version}",
+	"name": "Stockup Bridge",
+	"description": "备货 HUD + 任意容器一键入库 + 心跳上报（纯客户端）。对接网页端「方块清单」桥接接口。",
+	"authors": [
+		"stockup"
+	],
+	"license": "CC0-1.0",
+	"icon": "assets/stockup/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"com.example.stockup.client.StockupClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~26.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

@@ -1,0 +1,153 @@
+package com.example.stockup;
+
+import com.example.stockup.core.Contract;
+import com.example.stockup.core.HudModel;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** HUD「我的备货任务」：缺数口径、排序、完成态文案、计数器。 */
+class HudModelTest {
+
+    private static Contract.TaskDto task(String id, String nameZh, long need, long delivered, long confirmed,
+                                         boolean done) {
+        return new Contract.TaskDto(id, nameZh, need, need / 4, delivered, confirmed,
+                need / 1728, (need % 1728) / 64, need % 64, done);
+    }
+
+    @Test
+    @DisplayName("⑧ 缺数 = need − delivered，delivered ≥ need 时判已完成")
+    void missingIsNeedMinusDelivered() {
+        HudModel m = HudModel.build(List.of(
+                task("minecraft:dirt", "泥土", 12094, 0, 0, false),
+                task("minecraft:ice", "冰", 1102, 1102, 1102, false),
+                task("minecraft:blue_ice", "蓝冰", 82, 82, 82, false),
+                task("minecraft:sand", "沙子", 300, 299, 0, false)));
+
+        HudModel.Row ice = row(m, "minecraft:ice");
+        assertTrue(ice.done(), "delivered >= need → 已完成（即使服务端 done=false）");
+        assertEquals(0L, ice.missing());
+        assertTrue(row(m, "minecraft:blue_ice").done());
+
+        HudModel.Row dirt = row(m, "minecraft:dirt");
+        assertFalse(dirt.done());
+        assertEquals(12094L, dirt.missing());
+
+        HudModel.Row sand = row(m, "minecraft:sand");
+        assertFalse(sand.done());
+        assertEquals(1L, sand.missing(), "299/300 还差 1 个，不算完成");
+
+        assertEquals(2, m.completed());
+        assertEquals(4, m.total());
+    }
+
+    @Test
+    @DisplayName("按缺降序，完成项沉底")
+    void sortsByMissingDescAndCompletedSink() {
+        HudModel m = HudModel.build(List.of(
+                task("minecraft:ice", "冰", 1102, 1102, 1102, true),
+                task("minecraft:sand", "沙子", 309, 0, 0, false),
+                task("minecraft:dirt", "泥土", 12094, 0, 0, false),
+                task("minecraft:azalea_leaves", "杜鹃树叶", 11407, 0, 0, false),
+                task("minecraft:blue_ice", "蓝冰", 82, 82, 82, true)));
+
+        List<String> order = new ArrayList<>();
+        for (HudModel.Row r : m.rows()) {
+            order.add(r.materialId());
+        }
+        assertEquals(List.of("minecraft:dirt", "minecraft:azalea_leaves", "minecraft:sand",
+                "minecraft:ice", "minecraft:blue_ice"), order,
+                "缺 12094 > 11407 > 309，冰/蓝冰已完成沉底");
+        assertEquals(2, m.completed());
+    }
+
+    @Test
+    @DisplayName("行文案：已有 x / y、缺 z；完成行变 网站已确认 x / y、✓ 已完成")
+    void rowTextsMatchScreenshots() {
+        HudModel m = HudModel.build(List.of(
+                task("minecraft:azalea_leaves", "杜鹃树叶", 11407, 292, 0, false),
+                task("minecraft:ice", "冰", 1102, 1102, 1102, true)));
+
+        HudModel.Row leaves = row(m, "minecraft:azalea_leaves");
+        assertEquals("杜鹃树叶", leaves.line1());
+        assertEquals("已有 292 / 11407", leaves.line2());
+        assertEquals("缺 11115", leaves.right());
+
+        HudModel.Row ice = row(m, "minecraft:ice");
+        assertEquals("网站已确认 1102 / 1102", ice.line2(), "完成行文案必须是「网站已确认」");
+        assertEquals("✓ 已完成", ice.right());
+        assertTrue(ice.done());
+    }
+
+    @Test
+    @DisplayName("表头计数器：N 完成 · 总数（3 列 × 8 行 = 24）")
+    void counterTextAndLayout() {
+        assertEquals(3, HudModel.COLUMN_COUNT);
+        assertEquals(8, HudModel.ROWS_PER_COLUMN);
+        assertEquals(24, HudModel.MAX_ROWS);
+        assertEquals("我的备货任务", HudModel.TITLE);
+
+        List<Contract.TaskDto> tasks = new ArrayList<>();
+        for (int i = 0; i < 24; i++) {
+            tasks.add(task("minecraft:item_" + i, "物品" + i, 1000 - i, 0, 0, false));
+        }
+        tasks.set(0, task("minecraft:ice", "冰", 1102, 1102, 1102, true));
+        HudModel m = HudModel.build(tasks);
+
+        assertEquals(24, m.total());
+        assertEquals(1, m.completed());
+        assertEquals("1 完成 · 24", m.counterText());
+        assertEquals(24, m.visibleRows().size());
+        assertFalse(m.allDone());
+    }
+
+    @Test
+    @DisplayName("超过 24 项只显示 24 行")
+    void panelShowsAtMost24Rows() {
+        List<Contract.TaskDto> tasks = new ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            tasks.add(task("minecraft:item_" + i, "物品" + i, 1000 - i, 0, 0, false));
+        }
+        HudModel m = HudModel.build(tasks);
+
+        assertEquals(30, m.total());
+        assertEquals(24, m.visibleRows().size());
+        assertEquals("minecraft:item_0", m.visibleRows().get(0).materialId(), "缺最多的排最前");
+    }
+
+    @Test
+    @DisplayName("nameZh 缺失时回退英文 id")
+    void missingNameZhFallsBackToMaterialId() {
+        HudModel m = HudModel.build(List.of(
+                task("minecraft:unknown_block", null, 10, 0, 0, false),
+                task("minecraft:blank", "   ", 20, 0, 0, false)));
+
+        assertEquals("minecraft:unknown_block", row(m, "minecraft:unknown_block").line1());
+        assertEquals("minecraft:blank", row(m, "minecraft:blank").line1());
+    }
+
+    @Test
+    @DisplayName("空任务表 → 空面板，计数器 0 完成 · 0")
+    void emptyTaskList() {
+        HudModel m = HudModel.build(List.of());
+        assertTrue(m.isEmpty());
+        assertEquals("0 完成 · 0", m.counterText());
+        assertFalse(m.allDone());
+        assertEquals(0, HudModel.build(null).total());
+    }
+
+    private static HudModel.Row row(HudModel m, String materialId) {
+        for (HudModel.Row r : m.rows()) {
+            if (r.materialId().equals(materialId)) {
+                return r;
+            }
+        }
+        throw new AssertionError("HUD 里找不到 " + materialId);
+    }
+}

@@ -1,0 +1,55 @@
+# 依赖与构建产物
+node_modules/
+web/dist/
+mod/build/
+mod/.gradle/
+mod/run/
+.gradle/
+build/
+dist/
+*.log
+*.tsbuildinfo
+
+# 机密：会话数据库与 bridge 共享密钥（含真实 token 与玩家数据）
+web/data/
+_verify/data-backup*/
+_verify/data-backup*/**
+_verify/*.log
+
+# Mojang 版权素材：图标不进仓库，克隆后用脚本从本机 Minecraft 客户端生成
+图标库/icons/
+web/public/icons/
+
+# 视频解析中间产物（约 30MB，可重新抽帧生成）；报告本体保留
+analysis/frames/
+analysis/crops/
+analysis/sheets/
+analysis/audio/
+
+# 临时文件
+.icon-tmp/
+.tmp-extract/
+*.bak
+*.tmp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 探针目录里的“一次性”产物：模板副本、下载包、冒烟工程、日志
+# （保留 material_probe.mjs / litematic_spike.mjs 等验证脚本，它们记录了验收方法）
+_spike/fabric/
+_spike/fem*.zip
+_spike/fem_extract/
+_spike/*_extract/
+_spike/probe/
+_spike/webprobe*/
+_spike/viteapp/
+_spike/sqliteprobe/
+_spike/dist/
+_spike/*.log
+_spike/*.ps1
+
+# 图标库的生成物（只保留生成器与配置，克隆后自行生成）
+图标库/index.json
+图标库/names.csv
+图标库/unresolved.json

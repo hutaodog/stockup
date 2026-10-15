@@ -1,0 +1,10 @@
+﻿import Database from "better-sqlite3";
+const db=new Database("F:/xiangmu/mod/web/data/checklist.db",{readonly:true});
+const t=(s)=>db.prepare(s).get();
+console.log("  项目数 = " + t("SELECT COUNT(*) c FROM project").c);
+console.log("  成员数 = " + t("SELECT COUNT(*) c FROM member").c + "（0 = 还没人登录过 → 第一个登录的就是管理员）");
+console.log("  会话数 = " + t("SELECT COUNT(*) c FROM session").c);
+console.log("  认领数 = " + t("SELECT COUNT(*) c FROM claim").c);
+const m=db.prepare("SELECT material_id,name_zh,demand,cap FROM material ORDER BY demand DESC LIMIT 3").all();
+console.log("  材料示例: " + m.map(x=>`${x.name_zh}(${x.material_id}) 需求=${x.demand} 备货量=${x.cap}`).join(" | "));
+db.close();

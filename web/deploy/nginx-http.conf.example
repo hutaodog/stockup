@@ -1,0 +1,66 @@
+# 方块清单 —— nginx 反向代理（**纯 HTTP 版**，不用域名证书）
+#
+# 适用：你暂时不想配 HTTPS，只想用 80 端口对外。
+# 用法：
+#   1) 把 server_name 改成你的域名或直接写 _ （表示接收所有域名/IP 访问）
+#   2) 拷到 /etc/nginx/conf.d/stockup.conf
+#   3) nginx -t && systemctl reload nginx
+#
+# ⚠️ 两个必须保留的点：
+#   · X-Forwarded-For    —— 服务端靠它区分「本机运维」与「公网来客」。漏了后果很严重：
+#                           /api/v1/projects、/api/v1/claims 这 4 个端点会被当成"本机直连"而免登录放行。
+#   · X-Forwarded-Proto  —— 必须写 $scheme（此时是 http）。**千万别硬写 https**：
+#                           写死了服务端会给会话 cookie 加 Secure，而浏览器在 HTTP 页面上会拒收，
+#                           表现是"配对成功但一刷新又回到登录页"。
+#
+# 安全提醒（HTTP 固有）：会话 cookie 在网络上明文传输，同一网络的人抓到就能冒充该玩家（默认有效期 30 天）。
+# 想规避又不想配证书，可选：Cloudflare Tunnel（免费给 HTTPS 地址）、或让玩家先连 VPN 再访问。
+
+upstream stockup_web {
+    server 127.0.0.1:8787;
+    keepalive 16;
+}
+
+server {
+    listen      80;
+    listen      [::]:80;
+    server_name _;                     # 改成你的域名，或保持 _ 表示任意域名/IP
+
+    # 投影文件可能很大，上传限制给足（Node 侧没有这个限制，靠 nginx 兜）
+    client_max_body_size 64m;
+    client_body_timeout  300s;
+
+    access_log /var/log/nginx/stockup.access.log;
+    error_log  /var/log/nginx/stockup.error.log;
+
+    location / {
+        proxy_pass         http://stockup_web;
+        proxy_http_version 1.1;
+
+        # —— 这两行是关键，别删 ——
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;   # 安全必需
+        proxy_set_header X-Forwarded-Proto $scheme;                      # HTTP 部署时即 http
+
+        # WebSocket / SSE 升级（当前接口是 2 秒轮询，保留以备将来换推送）
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        # 大文件上传 / 慢客户端 / 模组轮询
+        proxy_request_buffering off;
+        proxy_buffering         off;
+        proxy_read_timeout      300s;
+        proxy_send_timeout      300s;
+    }
+
+    # 可选：只允许特定网段访问（例如只给内网 + VPN 网段）
+    #   allow 10.0.0.0/8;
+    #   allow 172.16.0.0/12;
+    #   allow 192.168.0.0/16;
+    #   deny  all;
+
+    # 可选：给模组轮询限流（50 人 × 每 5 秒 ≈ 10 请求/秒，一般用不上）
+    #   limit_req_zone $binary_remote_addr zone=bridge:10m rate=20r/s;
+    #   location /api/v1/ { limit_req zone=bridge burst=40 nodelay; proxy_pass http://stockup_web; }
+}

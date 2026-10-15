@@ -1,0 +1,30 @@
+{
+  "_说明": "贴图覆盖表：当资源包模型链给出的贴图不合适时（例如取到了灰度遮罩或通用底图），在这里直接指定要用哪张贴图。键是方块/物品 id，值是 textures/ 下的相对路径（不带 .png），构建器会优先用它。改完重跑 node build.mjs。",
+  "overrides": {
+    "water": "block/water_still",
+    "flowing_water": "block/water_flow",
+    "bubble_column": "block/water_still",
+    "lava": "block/lava_still",
+    "flowing_lava": "block/lava_flow",
+    "fire": "block/fire_0",
+    "soul_fire": "block/soul_fire_0",
+    "banner": "entity/banner/base",
+    "white_banner": "entity/banner/base",
+    "white_wall_banner": "entity/banner/base",
+    "black_banner": "entity/banner/base",
+    "blue_banner": "entity/banner/base",
+    "brown_banner": "entity/banner/base",
+    "cyan_banner": "entity/banner/base",
+    "gray_banner": "entity/banner/base",
+    "green_banner": "entity/banner/base",
+    "light_blue_banner": "entity/banner/base",
+    "light_gray_banner": "entity/banner/base",
+    "lime_banner": "entity/banner/base",
+    "magenta_banner": "entity/banner/base",
+    "orange_banner": "entity/banner/base",
+    "pink_banner": "entity/banner/base",
+    "purple_banner": "entity/banner/base",
+    "red_banner": "entity/banner/base",
+    "yellow_banner": "entity/banner/base"
+  }
+}
