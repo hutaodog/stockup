@@ -71,6 +71,11 @@ public final class ModSession {
     private final AtomicLong ignoredBusyCount = new AtomicLong();
     private final AtomicLong ignoredUnchangedCount = new AtomicLong();
 
+    /** 1.1.0 HUD 显示设置（设置界面改这里，客户端负责持久化）。 */
+    private volatile HudSettings hudSettings = HudSettings.defaults();
+    private volatile Runnable settingsListener = () -> {
+    };
+
     /** Bug 2 的兜底状态：连续失败计数 / 累计失败 / 被限流抑制的条数 / 最后一次错误。 */
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
     private final AtomicLong totalFailures = new AtomicLong();
@@ -163,7 +168,7 @@ public final class ModSession {
         try {
             Contract.TasksResp resp = client.fetchTasks(playerUuid);
             tasks = resp;
-            hud = HudModel.build(resp.tasks());
+            hud = HudModel.build(resp.tasks(), hudSettings.sort());
             status = resp.generatedAtUnparsed() ? "已连接（时间戳未识别）" : "已连接";
             if (resp.generatedAtUnparsed()) {
                 // 修 Bug 1 的 debug 线索：服务端 generatedAt 不是可解析的时间戳，按 0 处理，任务照常显示
@@ -227,6 +232,55 @@ public final class ModSession {
 
     public void setDiagnostics(Diagnostics diagnostics) {
         this.diagnostics = diagnostics == null ? Diagnostics.noop() : diagnostics;
+    }
+
+    // ---------------------------------------------------------------- HUD 设置（1.1.0）
+
+    /** 当前 HUD 显示设置。 */
+    public HudSettings hudSettings() {
+        return hudSettings;
+    }
+
+    /** 启动时把配置文件里读到的设置灌进来（不触发持久化）。 */
+    public void loadHudSettings(HudSettings settings) {
+        this.hudSettings = settings == null ? HudSettings.defaults() : settings;
+        rebuildHud();
+    }
+
+    /** 设置界面改动：立即生效 + 通知客户端写回 config/stockup.json。 */
+    public void updateHudSettings(HudSettings settings) {
+        if (settings == null) {
+            return;
+        }
+        this.hudSettings = settings;
+        rebuildHud();
+        Runnable listener = settingsListener;
+        if (listener != null) {
+            listener.run();
+        }
+    }
+
+    /** Ctrl+H 切换显示（同样会持久化）。 */
+    public boolean toggleHudVisible() {
+        HudSettings next = hudSettings.withVisible(!hudSettings.visible());
+        updateHudSettings(next);
+        return next.visible();
+    }
+
+    public void setSettingsListener(Runnable listener) {
+        this.settingsListener = listener == null ? () -> {
+        } : listener;
+    }
+
+    /** 设置变了要按新排序重建 HUD。 */
+    private void rebuildHud() {
+        hud = HudModel.build(tasks.tasks(), hudSettings.sort());
+    }
+
+    /** 立刻跑一轮刷新（大图界面的「刷新」按钮 / R 键）。 */
+    public void requestImmediateRefresh() {
+        heartbeat.reset();
+        tick();
     }
 
     // ---------------------------------------------------------------- 入库

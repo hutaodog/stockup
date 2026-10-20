@@ -24,6 +24,7 @@ public final class StockupCommands {
                 dispatcher.register(ClientCommands.literal(StockupCommand.ROOT)
                         .executes(ctx -> run())
                         .then(ClientCommands.literal("help").executes(ctx -> run("help")))
+                        .then(ClientCommands.literal("menu").executes(ctx -> run("menu")))
                         .then(ClientCommands.literal("status").executes(ctx -> run("status")))
                         .then(ClientCommands.literal("bind")
                                 .executes(ctx -> run("bind"))
@@ -88,6 +89,10 @@ public final class StockupCommands {
                 for (String line : StockupClient.setToken(parsed.argument())) {
                     feedback(mc, line);
                 }
+                return 1;
+            }
+            case MENU -> {
+                StockupClient.openBoard();
                 return 1;
             }
             default -> {

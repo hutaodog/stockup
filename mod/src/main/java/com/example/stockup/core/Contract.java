@@ -99,6 +99,21 @@ public final class Contract {
 
     /** {@code POST /api/v1/prepare} → {ok, prepared} */
     public record PrepareReq(String playerUuid, String materialId, long prepared) {
+
+        /** 字段名与第 4 节逐字一致；prepared 不允许负数（越界直接夹到 0）。 */
+        public PrepareReq {
+            if (materialId == null || materialId.isBlank()) {
+                throw new IllegalArgumentException("materialId 不能为空");
+            }
+            materialId = materialId.trim();
+            prepared = Math.max(0L, prepared);
+        }
+
+        /** 大图界面「上报已备 +N」用：+1 / +1 组(64) / 自定义。 */
+        public static PrepareReq of(String playerUuid, String materialId, long prepared) {
+            return new PrepareReq(playerUuid, materialId, prepared);
+        }
+
         public Map<String, Object> toJson() {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("playerUuid", playerUuid);

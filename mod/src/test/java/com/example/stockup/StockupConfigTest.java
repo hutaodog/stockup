@@ -2,7 +2,9 @@ package com.example.stockup;
 
 import com.example.stockup.core.BridgeClient;
 import com.example.stockup.core.Contract;
+import com.example.stockup.core.HudSettings;
 import com.example.stockup.core.Json;
+import com.example.stockup.core.SortMode;
 import com.example.stockup.core.StockupConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -194,4 +196,75 @@ class StockupConfigTest {
         assertEquals("http://x:1", StockupConfig.of("http://x:1", "").baseUrl());
         assertFalse(StockupConfig.of("http://x:1", "").tokenConfigured());
     }
+
+    // ------------------------------------------------------------ 1.1.0：hud 子配置
+
+    @Test
+    @DisplayName("② 旧配置没有 hud 字段 → 补默认值，且不算损坏、不丢 baseUrl/token")
+    void legacyConfigWithoutHudGetsDefaults(@TempDir Path dir) throws IOException {
+        Path file = write(dir, "{\"baseUrl\":\"http://old-host:8787\",\"token\":\"OLD-TOK\"}");
+
+        StockupConfig.Resolved cfg = StockupConfig.load(file, Map.of(), null);
+
+        assertFalse(cfg.fileCorrupted(), "缺 hud 字段不是损坏文件");
+        assertEquals("http://old-host:8787", cfg.baseUrl(), "连接信息必须保住");
+        assertEquals("OLD-TOK", cfg.token());
+        assertEquals(HudSettings.defaults(), cfg.hudOrDefault());
+        assertTrue(cfg.hudOrDefault().visible());
+        assertEquals(0.85, cfg.hudOrDefault().opacity(), 1e-9);
+    }
+
+    @Test
+    @DisplayName("② 设置持久化往返：改完写回、重进游戏读回来一模一样")
+    void hudSettingsRoundTripThroughFile(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve(StockupConfig.FILE_NAME);
+        StockupConfig.Resolved cfg = StockupConfig.load(file, Map.of(), null);
+
+        HudSettings changed = cfg.hudOrDefault()
+                .withVisible(false)
+                .withOpacity(0.4)
+                .withScale(1.6)
+                .withMaxRows(16)
+                .withShowBackground(false)
+                .withSort(SortMode.NAME);
+
+        StockupConfig.Resolved updated = cfg.withHud(changed);
+        assertTrue(updated.save(), "写回要成功");
+
+        // 模拟重进游戏
+        StockupConfig.Resolved reloaded = StockupConfig.load(file, Map.of(), null);
+        assertEquals(changed, reloaded.hudOrDefault(), "重进游戏后设置必须还在");
+
+        // 文件里确实是嵌套结构
+        Map<String, Object> raw = Json.parseObject(Files.readString(file, StandardCharsets.UTF_8));
+        Map<String, Object> hud = Json.asObject(raw.get("hud"));
+        assertEquals(Boolean.FALSE, hud.get("visible"));
+        assertEquals(0.4, ((Number) hud.get("opacity")).doubleValue(), 1e-9);
+        assertEquals(1.6, ((Number) hud.get("scale")).doubleValue(), 1e-9);
+        assertEquals(16L, hud.get("maxRows"));
+        assertEquals("name", hud.get("sort"));
+
+        // 改连接信息时 hud 不能被冲掉
+        StockupConfig.Resolved afterUrl = reloaded.withBaseUrl("http://new:8787");
+        assertTrue(afterUrl.save());
+        assertEquals(changed, StockupConfig.load(file, Map.of(), null).hudOrDefault());
+        assertEquals("http://new:8787", StockupConfig.load(file, Map.of(), null).baseUrl());
+    }
+
+    @Test
+    @DisplayName("② hud 子对象里多余字段/类型不对也容错（不许当损坏）")
+    void hudPartialOrUnknownFieldsAreTolerated(@TempDir Path dir) throws IOException {
+        Path file = write(dir, "{\"baseUrl\":\"http://x:1\",\"token\":\"T\",\"hud\":{"
+                + "\"opacity\":0.5,\"unknownFuture\":true,\"maxRows\":\"12\",\"sort\":\"NAME\"}}");
+
+        StockupConfig.Resolved cfg = StockupConfig.load(file, Map.of(), null);
+
+        assertFalse(cfg.fileCorrupted());
+        assertEquals("http://x:1", cfg.baseUrl());
+        assertEquals(0.5, cfg.hudOrDefault().opacity(), 1e-9);
+        assertEquals(12, cfg.hudOrDefault().maxRows(), "字符串数字也要认");
+        assertEquals(SortMode.NAME, cfg.hudOrDefault().sort());
+        assertEquals(true, cfg.hudOrDefault().visible(), "缺的字段用默认值");
+    }
 }
+

@@ -19,7 +19,7 @@ public final class StockupCommand {
     private static final String PREFIX = "[备货] ";
 
     /** 解析出来的动作。 */
-    public enum Action { HELP, STATUS, BIND, SET_URL, SET_TOKEN }
+    public enum Action { HELP, STATUS, BIND, SET_URL, SET_TOKEN, MENU }
 
     /**
      * 解析结果。
@@ -62,6 +62,11 @@ public final class StockupCommand {
                     return error("用法：/stockup status（后面不带参数）");
                 }
                 return new Parsed(Action.STATUS, "", null);
+            case "menu":
+                if (args.length > 1) {
+                    return error("用法：/stockup menu（后面不带参数，直接开备货大图）");
+                }
+                return new Parsed(Action.MENU, "", null);
             case "bind":
                 if (args.length < 2 || isBlank(args[1])) {
                     return error("用法：/stockup bind <配对码>（配对码在网页上领）");
@@ -126,6 +131,7 @@ public final class StockupCommand {
     public static List<String> helpLines() {
         List<String> lines = new ArrayList<>();
         lines.add(PREFIX + "备货模组命令：");
+        lines.add("  /stockup menu —— 打开「备货任务大图」（也能按 " + StockupKeysInfo.boardDisplayName() + "）");
         lines.add("  /stockup status —— 看连接地址、令牌、UUID、上次握手、配对状态");
         lines.add("  /stockup bind <配对码> —— 用网页上领的配对码绑定你的账号");
         lines.add("  /stockup url <baseUrl> —— 改网站地址并写回 config/stockup.json");

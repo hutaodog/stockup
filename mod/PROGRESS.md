@@ -96,4 +96,28 @@
 50. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL in 11s`，产物 **`build\libs\stockup-1.0.3.jar`（131,158 B）**，jar 内 `fabric.mod.json` `"version": "1.0.3"`、`StockupClient.class` 含 `1.0.3` 不含 `1.0.2`、`ModSession.class` 含「正在入库…」「内容未变化」、`HudModel$Row.class` 含「已有 」「（超额 」「网页待确认」且**不含「网站已确认」**，测试类 0；旧 `stockup-1.0.2*.jar` 已删。`.\gradlew.bat test --rerun-tasks` → **tests=107 failures=0 errors=0 skipped=0**。
 51. **反向验证（1.0.3）**：同时把 ① `ingest()` 的 `isIngestBusy` 守卫改成 `false &&`、② `line2()` 改回 clamp → 复跑：**3 条变红** —— `①连点11次`（第 2 次点击变成 `IGNORED_UNCHANGED` 而不是 `IGNORED_BUSY`）、`②在途期间点击`（变成 `STARTED`，即真的会多发请求）、`1.0.3-④`（`expected: <已有 100 / 60> but was: <已有 60 / 60>`）；③ 仍绿（指纹去重是另一道闸，本来就没动），正好证明两道防线各自独立生效。改回后 build+test 双双绿。
 
+---
+
+## 第六轮：配置菜单 + 任务大图 + 快捷键 → **1.1.0**
+
+52. **快捷键（两个，注册进 vanilla「控制 → 备货清单」）**：`Ctrl+G` 开/关「备货任务大图」、`Ctrl+H` 隐藏/显示 HUD。
+    * 26.2 的 `KeyMapping` 只能绑单键、没有"读当前键名"的公开方法，所以：**字母键走 KeyMapping，Ctrl 这半截由 `StockupKeys.controlDown()`（`InputConstants.isKeyDown(mc.getWindow(), LEFT/RIGHT_CONTROL)`）在运行时判定**；lang 里把按键名写成「打开备货任务大图（Ctrl+G）」，玩家在控制界面看到的就是组合键。
+    * 类别：`KeyMapping.Category.register(Identifier.fromNamespaceAndPath("stockup","key.categories.stockup"))`，lang 映射成「备货清单」。
+    * **修掉实测坑**：1.0.x 的 `key.stockup.toggle_hud` 默认值是 `key.keyboard.5`，撞快捷栏第 5 格。启动时用 `TOGGLE_HUD.matches(InputConstants.getKey("key.keyboard.5"))` 判断当前绑定是不是 5 → 是就 `setKey(key.keyboard.h)` 并打一条 warn 说明；玩家自己改过的值不动。默认值/显示名/迁移规则都在纯 Java 的 `StockupKeysInfo`（可单测）。
+    * 只注册一次（`registered` 标志），按 HUD 键**不再刷聊天栏**（只有一条 actionbar 风格提示），大图走 Screen。
+53. **备货任务大图（`client/TaskBoardScreen`，原生 Screen）**：标题区（标题 + 项目名占位 + 连接状态 + 配对状态 + 最后刷新时间 + 刷新/设置/关闭按钮）、筛选页签（全部/未完成/已完成，各自带条数）、排序切换（按缺少量 / 按名称）、列表每行（`ItemStack` 图标，取不到给 BARRIER 占位 + 中文名 + `已有 / 需` + 进度条 + 橙色「缺 N」/绿色「✓ 已完成」+ 行尾「超额 N」「网页待确认」小字）、滚轮滚动（`mouseScrolled` + `enableScissor` 裁剪 + `x-y / 总` 提示）、`Esc`/`Ctrl+G` 关闭、`R` 刷新、选中一行后底部「上报已备 +1 / +1 组(64) / 自定义数量 / 一键报满本页」→ `POST /api/v1/prepare`，成功/失败都有 toast；空态分三种（没连上 / 没任务 / 筛选为空）都有明确文案。
+    * 渲染分层拍板：所有绘制放在 `extractBackground(GuiGraphicsExtractor,...)` 里（面板+行+标题），控件由 `super.extractRenderState` 之后画 → 控件永远在面板之上，不用跟渲染状态排序打架。
+54. **设置界面（`client/SettingsScreen`）**：HUD 显示开关、透明度（5% 步进，0–100%）、缩放（0.1× 步进，0.5–2.0×）、每列行数（8/12/16）、背景板开关、排序方式，**改一下即时生效并写回 `config/stockup.json`**；底部只读信息：baseUrl（含来源）、token 是否已配置、UUID、配对状态、两个快捷键、Esc 返回。
+    * HUD 渲染按设置走：`opacity` 乘到所有颜色 alpha（文字保底 25%，不至于全看不见）、`scale` 用 `pose().pushMatrix()/translate/scale` 缩放且**锚点固定在左上**，并按 `guiWidth/guiHeight` 自动收紧，保证放大也不跑出屏幕；`maxRows` 决定 3 列 × N 行；`showBackground=false` 时不画底板。
+    * 配置结构：`{ baseUrl, token, playerName, hud:{ visible, opacity, scale, maxRows, showBackground, sort } }`；**旧配置没有 `hud` 字段 → 补默认值且不算损坏**，`hud` 里多字段/字符串数字/越界值都容错（`HudSettings.fromJson` + 构造器 clamp）。
+55. **`/stockup menu`** 直接开大图（`StockupCommand.Action.MENU` + 命令注册 + 帮助文案）。
+56. **新增用例 21 个（107 → 128）**：`HudSettingsTest` 7（①opacity/scale 越界 clamp、maxRows 吸附、步进到头停住、②JSON 往返+缺/多/错字段容错、alpha 换算、不可变切换、模板含 hud）、`TaskBoardModelTest` 5（③筛选三态计数、④三种排序、⑤超额显示值、空态文案、行文本完整）、`StockupKeysInfoTest` 3（⑦默认 Ctrl+G/Ctrl+H、⑧`key.keyboard.5`→`key.keyboard.h`、大图键迁移）、`PrepareBridgeTest` 3（⑥prepare 的 URL 与 3 字段 + 三种步进 + 参数校验）、`StockupConfigTest` +3（旧配置缺 hud 补默认、设置持久化往返、hud 部分/多余字段容错）。
+57. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL`，产物 **`build\libs\stockup-1.1.0.jar`（165,166 B）**，jar 内 `fabric.mod.json` `"version": "1.1.0"`、`StockupClient.class` 含 `1.1.0`、`assets/stockup/lang/{zh_cn,en_us}.json` 已打进 jar、测试类 0；旧 `stockup-1.0.3*.jar` 已删。`.\gradlew.bat test --rerun-tasks` → **tests=128 failures=0 errors=0 skipped=0**。
+58. **实机自测（runClient 两次，都无 crash）**：
+    * **第一次（冷启动，先删掉 `run\config`）**：`run\config\stockup.json` 自动创建且**带 hud 段**（`{"visible":true,"opacity":0.85,"scale":1,"maxRows":8,"showBackground":true,"sort":"missingDesc"}`）；日志 `[stockup] 快捷键已注册：key.stockup.open_board = Ctrl+G，key.stockup.toggle_hud = Ctrl+H（类别：key.categories.stockup）` + `[stockup] 读到的 HUD 设置：{...}`；`FATAL/Crash/stockup.*Exception` 命中 0。
+    * **第二次（把配置改成 visible=false / 0.4 / 1.6 / 16 / 关背景 / 按名称 后重启）**：日志 `[stockup] 读到的 HUD 设置：{visible=false, opacity=0.4, scale=1.6, maxRows=16, showBackground=false, sort=name}` —— **重进游戏后设置还在**（③④ 里的"持久化 + 重启还在"由这次实测坐实）。
+    * **没能做的人工项（如实记录）**：`Ctrl+G` 真按键开大图、设置界面里拖滑块/点按钮这些需要人手操作，我没有输入注入手段；这两处的**数据与文案逻辑**由 128 个纯 Java 用例覆盖（`TaskBoardModel` / `HudSettings` / `StockupKeysInfo`），Screen 的绘制与输入只在编译与启动层面验证过（游戏能起到主菜单、无异常）。取证后两台游戏进程都已停掉，无残留 java 进程。
+59. **反向验证（1.1.0）**：同时把 ① `HudSettings.clamp`/`snapMaxRows` 改成直接 return、② `DEFAULT_HUD_KEY` 改回 `key.keyboard.5` → 复跑：**7 条变红** —— `①clamp`（`expected: <1.0> but was: <5.0>`）、`①maxRows`（`expected: <8> but was: <3>`）、步进（`expected: <1.0> but was: <1.05>`）、alpha（`expected: <255> but was: <765>`）、JSON clamp、`⑦默认键位`（`expected: <key.keyboard.h> but was: <key.keyboard.5>`）、`⑧旧值迁移`；改回后 build+test 双双绿。
+
+
 

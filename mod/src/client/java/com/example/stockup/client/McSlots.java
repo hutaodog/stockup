@@ -87,6 +87,12 @@ public final class McSlots {
                 .orElse(ItemStack.EMPTY);
     }
 
+    /** 按 id 找图标；注册表里没有就退回一个有方块图标的占位（大图界面用）。 */
+    public static ItemStack iconOrPlaceholder(String materialId) {
+        ItemStack icon = iconFor(materialId);
+        return icon.isEmpty() ? new ItemStack(net.minecraft.world.item.Items.BARRIER) : icon;
+    }
+
     /** 单个槽位的只读适配。 */
     private record SlotAdapter(Slot slot) implements ContainerScan.SlotView {
 

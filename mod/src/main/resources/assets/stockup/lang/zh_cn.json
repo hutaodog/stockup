@@ -1,0 +1,5 @@
+{
+  "key.categories.stockup": "备货清单",
+  "key.stockup.open_board": "打开备货任务大图（Ctrl+G）",
+  "key.stockup.toggle_hud": "隐藏/显示 HUD（Ctrl+H）"
+}

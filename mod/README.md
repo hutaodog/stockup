@@ -1,19 +1,27 @@
-# Stockup Bridge（备货 HUD + 任意容器一键入库 + 配对码绑定）
+# Stockup Bridge（备货 HUD + 任意容器一键入库 + 备货任务大图 + 配对码绑定）
 
-Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单」的本地/远程桥接接口。
+Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单」的桥接接口。
 
 ## 功能
 
-* **左上「我的备货任务」HUD**（F6 开关）：3 列 × 8 行，表头 + 右上计数器；每行 = 图标 + 中文名 /
-  「已有 x / y」/ 右侧橙色「缺 z」；完成行整行绿底 + 左侧绿条，文案变「网站已确认 x / y」+「✓ 已完成」；
-  按缺降序、完成项沉底。配对成功后表头旁显示「已配对」。
-* **任意容器一键入库**：打开木桶 / 箱子 / 大箱子（54 格）/ 陷阱箱 / 潜影盒 / 漏斗 / 发射器 / 投掷器 /
-  熔炉 / 烟熏炉 / 高炉 / 酿造台时，容器界面顶部出现【开始入库】→ 扫描容器**当前全部内容**（含潜影盒内容物）
-  → `POST /api/v1/ingest` → 成功后按钮变【完成入库】并在聊天栏提示「完成入库OK」。石头等非容器不出按钮。
-* **左侧只读检索面板**：分类按钮（红石 / 工具 / 战斗 / 食物 / 材料 / 杂项 / 全部）+ 物品网格 +
-  底部「&lt;分类&gt; 已用 / 已扫容器总容量」（1 格 = 64 个，27 格 = 1728）。
-* **心跳**：每 5 秒 `POST /api/v1/handshake` + `GET /api/v1/tasks` 刷新 HUD；断线退避重试 3 次后进内存队列，
-  恢复后按序补发。
+* **左上「我的备货任务」HUD**（`Ctrl+H` 开关）：3 列 × N 行（N=8/12/16），表头 + 右上计数器；
+  每行 = 图标 + 中文名 /「已有 x / y」/ 右侧橙色「缺 z」；完成行整行绿底 + 左侧绿条，
+  行尾「✓ 已完成」，备多了跟暗绿「（超额 N）」，网站还没确认跟暗黄「（网页待确认）」；按缺降序、完成项沉底。
+  配对成功后表头旁显示「已配对」。
+* **任意容器一键入库**：木桶 / 箱子 / 大箱子（54 格）/ 陷阱箱 / 潜影盒 / 漏斗 / 发射器 / 投掷器 /
+  熔炉 / 烟熏炉 / 高炉 / 酿造台，容器界面顶部【开始入库】→ 扫描**当前全部内容**（含潜影盒内容物）
+  → `POST /api/v1/ingest` → 【完成入库】+「完成入库OK」。石头等非容器不出按钮。
+  1.0.3 起有防连点：在途 1.5 秒内按钮置灰显示「正在入库…」，内容没变直接提示「内容未变化，无需重复入库」。
+* **备货任务大图**（`Ctrl+G` 或 `/stockup menu`）：标题区（连接/配对/最后刷新 + 刷新/设置/关闭）、
+  筛选页签（全部/未完成/已完成，带条数）、排序切换（按缺少量 / 按名称）、
+  列表（图标 + 名称 + 已有/需 + 进度条 + 缺/✓ + 超额标记 + 网页待确认）、滚轮滚动、
+  选中一行后「上报已备 +1 / +1 组(64) / 自定义 / 一键报满本页」→ `POST /api/v1/prepare`。
+  `Esc` 或 `Ctrl+G` 关闭，`R` 刷新。
+* **设置界面**（大图里的「设置」）：HUD 显示、透明度（5% 步进）、缩放（0.1× 步进，锚点固定左上、
+  自动收紧不出屏）、每列行数（8/12/16）、背景板、排序方式 —— 改完即时生效并写回配置文件；
+  底部只读显示 baseUrl / token 状态 / UUID / 配对状态。
+* **心跳**：每 5 秒 `POST /api/v1/handshake` + `GET /api/v1/tasks` 刷 HUD；断线退避重试 3 次后进内存队列，
+  恢复后按序补发；任何刷新异常都不会打死桥接线程（失败日志限流）。
 
 ## 配置文件
 
@@ -21,10 +29,11 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
 
 ```json
 {
-  "_comment": "备货模组连接配置：baseUrl=网站地址（外网玩家填服务器地址，如 http://你的域名:8787）；token=管理员分发的桥接令牌；playerName=配对成功后自动记录。改完保存即可，游戏内也能用 /stockup url <地址>、/stockup token <令牌> 修改。baseUrl 留空则回退环境变量 STOCKUP_BASE_URL，再回退默认 http://127.0.0.1:8787。",
+  "_comment": "备货模组连接配置：……（改完保存即可）",
   "baseUrl": "http://127.0.0.1:8787",
   "token": "",
-  "playerName": ""
+  "playerName": "",
+  "hud": { "visible": true, "opacity": 0.85, "scale": 1.0, "maxRows": 8, "showBackground": true, "sort": "missingDesc" }
 }
 ```
 
@@ -37,18 +46,31 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
 
 > 注意：模板里 `baseUrl` 写的是默认值（非空），按"配置文件优先"它会盖过 `STOCKUP_BASE_URL`；
 > 想让环境变量生效，把文件里的 `baseUrl` 置空，或游戏内用 `/stockup url <地址>` 直接改。
-> `token` 模板默认空串，所以环境变量 / 旧 token 文件能正常接管。
 > 配置文件损坏（非法 JSON）不会崩，整份当没读到，继续走环境变量/默认值。
 
-## 游戏内命令
+### HUD 设置（1.1.0）
 
-| 命令 | 作用 |
+`hud` 子对象就是设置界面改的东西，改完即时生效并写回：
+
+* `opacity` 0–1（5% 步进）、`scale` 0.5–2.0（0.1× 步进，锚点固定左上并自动收紧不出屏）、
+  `maxRows` ∈ {8,12,16}（每列行数）、`showBackground` 背景板开关、`sort` = `missingDesc` / `name`。
+* **旧配置没有 `hud` 字段 → 自动补默认值，不算损坏文件**；`hud` 里多字段/字符串数字/越界值都容错并 clamp。
+
+## 游戏内命令与快捷键
+
+| 命令 / 快捷键 | 作用 |
 |---|---|
-| `/stockup status` | 显示连接地址（含来源）、令牌是否已配、当前 UUID 与名字、上次握手结果、配对状态 |
-| `/stockup bind <配对码>` | 用网页上领的配对码绑定账号（`POST /api/v1/pair`，body `{code,playerUuid,playerName}`） |
+| `Ctrl+G` / `/stockup menu` | 打开/关闭「备货任务大图」 |
+| `Ctrl+H` | 隐藏/显示 HUD（等价于设置里的 HUD 显示开关，会持久化） |
+| `/stockup status` | 连接地址（含来源）、令牌状态、UUID 与名字、上次握手、配对状态、进度摘要 |
+| `/stockup bind <配对码>` | 用网页上领的配对码绑定账号（`POST /api/v1/pair`） |
 | `/stockup url <baseUrl>` | 改网站地址并写回 `config/stockup.json`（立刻生效，会话重建） |
 | `/stockup token <令牌>` | 改桥接令牌并写回 `config/stockup.json` |
 | `/stockup` / `/stockup help` | 帮助 |
+
+两个快捷键注册在「控制 → 备货清单」里，玩家可自行改绑。vanilla 的按键绑定只存单键，
+所以「Ctrl+」由模组在运行时判定（按住 Ctrl 再按那个键才生效）。
+1.0.x 的 HUD 默认键是 `5`（会和快捷栏第 5 格冲突），启动时检测到会自动迁移成 `Ctrl+H` 并写日志。
 
 配对结果提示：成功「配对成功：&lt;名字&gt;，之后网页的认领会同步到你的 HUD」；
 `404 / code_not_found` → 「配对码无效或已过期（网页上重新领一个）」；其它错误原样显示服务端 `error`。
@@ -68,25 +90,38 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
 
 冻结契约只固定了**字段名**，没固定**类型**，所以模组对响应是宽容的、对请求仍是逐字严格的：
 
-* `generatedAt`：**ISO 8601 字符串**（`"2026-10-20T12:24:20.064Z"`）、数字、数字字符串都吃；解析不了按 `0`，打一条 debug，**绝不抛异常**。
-* `tasks[]` 里 `need/prepared/delivered/confirmed/box/stack/item` 数字或数字字符串均可；`done` 缺省 false；`nameZh` 允许缺失（回退 `materialId`）。
-* `tasks` 缺失 / 不是数组 → 当空列表；单条任务坏数据（缺 `materialId`）→ 跳过这一条，不影响其它任务。
-* 任何刷新异常都**不会打死桥接线程**：每轮每个阶段各自兜住 `Throwable`，失败只记一条限流 warn，下一轮照常重试。
+* `generatedAt`：**ISO 8601 字符串**、数字、数字字符串都吃；解析不了按 `0`，打一条 debug，**绝不抛异常**。
+* `tasks[]` 里数字字段数字或数字字符串均可；`done` 缺省 false；`nameZh` 允许缺失（回退 `materialId`）。
+* `tasks` 缺失 / 不是数组 → 当空列表；单条任务坏数据（缺 `materialId`）→ 跳过这一条。
+* 任何刷新异常都**不会打死桥接线程**：每轮每个阶段各自兜住 `Throwable`，失败只记一条限流 warn。
+
+## 分层
+
+* `src/main/java/com/example/stockup/core/`：**纯 Java、不 import 任何 Minecraft 类**，因此能被 JUnit 直接测。
+  JSON 手写、契约 DTO、HTTP 客户端、退避重试队列、容器扫描、HUD 模型、大图模型、设置与 clamp、键位规则、命令解析。
+* `src/client/java/com/example/stockup/client/`：MC 侧只做渲染与输入（HUD、大图 Screen、设置 Screen、键位注册、
+  容器按钮与检索面板），界面文案与判定全部取自 core。
 
 ## 更新日志
 
-* **1.0.3** — ① 入库防连点：点击后 1.5 秒冷却窗 + 在途期间按钮置灰显示「正在入库…」，冷却窗内点击直接忽略；扫描内容与上次成功上报的指纹完全相同则不重复提交（提示「内容未变化，无需重复入库」）；失败有明确失败提示且不更新指纹（可重试）。② 撤掉 1.0.2 的显示截断：`已有` 一律显示服务端真实 `delivered`，`delivered > need` 时行尾加暗绿「（超额 N）」，多备的货看得见。
-* **1.0.2** — 修 HUD 显示口径：完成行第二行统一显示 `已有 {delivered} / {need}`（以前显示 `网站已确认 {confirmed}`，玩家没报"已备"时恒为 0，出现「网站已确认 0 / 314 + ✓ 已完成」的误读）；`confirmed < need` 时行尾加暗黄小字「（网页待确认）」；`confirmed` 信息挪到 `/stockup status` 的「进度」行。
-* **1.0.1** — 修两个实机 bug：① `generatedAt` 是 ISO 字符串导致 `tasks` 解析抛异常（任务永远为空）；② 一次异常把 `stockup-bridge` 线程打死、之后不再刷新。响应侧改为宽容解析 + 轮询全程 `try/catch(Throwable)` + 失败日志限流。
-* **1.0.0** — 备货 HUD、任意容器一键入库、心跳上报、可配置连接（`config/stockup.json`）、配对码绑定 `/stockup bind`。
+* **1.1.0** — 新增 `Ctrl+G`「备货任务大图」、`Ctrl+H` 开关 HUD、设置界面（HUD 显示/透明度/缩放/行数/背景板/排序，
+  即时生效 + 持久化到 `config/stockup.json` 的 `hud` 段）、`/stockup menu`；
+  修掉 1.0.x 的 HUD 快捷键 `5` 撞快捷栏第 5 格（自动迁移成 `Ctrl+H`）。
+* **1.0.3** — ① 入库防连点（1.5 秒冷却窗 + 在途按钮置灰「正在入库…」+ 内容未变化跳过 + 失败提示可重试）；
+  ② 撤掉 1.0.2 的显示截断：`已有` 显示真实 `delivered`，超额跟「（超额 N）」。
+* **1.0.2** — 修 HUD 显示口径：完成行统一 `已有 {delivered} / {need}`（不再用 `confirmed` 当主显示）；
+  `confirmed < need` 时行尾「（网页待确认）」；`confirmed` 信息挪到 `/stockup status` 的「进度」行。
+* **1.0.1** — 修两个实机 bug：`generatedAt` 是 ISO 字符串导致 `tasks` 解析抛异常（任务永远为空）；
+  一次异常把桥接线程打死、之后不再刷新（响应宽容解析 + 轮询全程 `try/catch(Throwable)` + 失败日志限流）。
+* **1.0.0** — 备货 HUD、任意容器一键入库、心跳上报、可配置连接、配对码绑定。
 
 ## 构建与测试
 
 ```powershell
 $env:JAVA_HOME="C:\Program Files\Java\jdk-25"
 $env:GRADLE_USER_HOME="F:\gradle-home"; $env:TEMP="F:\tmp"; $env:TMP="F:\tmp"
-.\gradlew.bat build   # 出 build\libs\stockup-1.0.3.jar
-.\gradlew.bat test    # JUnit 5（107 例），契约用 com.sun.net.httpserver 真打桩
+.\gradlew.bat build   # 出 build\libs\stockup-1.1.0.jar
+.\gradlew.bat test    # JUnit 5（128 例），契约用 com.sun.net.httpserver 真打桩
 ```
 
 ## License

@@ -55,7 +55,7 @@ public final class StockupConfig {
     /** 解析结果。 */
     public record Resolved(String baseUrl, String baseUrlSource, String token, String tokenSource,
                            String playerName, Path file, boolean fileExisted, boolean fileCorrupted,
-                           boolean fileWritten) {
+                           boolean fileWritten, HudSettings hud) {
 
         public boolean tokenConfigured() {
             return token != null && !token.isEmpty();
@@ -70,30 +70,40 @@ public final class StockupConfig {
             return BridgeConfig.of(baseUrl, token);
         }
 
-        /** 写回配置文件（改 baseUrl / token / playerName 用）。 */
+        /** 写回配置文件（baseUrl / token / playerName / hud 一起写）。 */
         public boolean save() {
-            return StockupConfig.save(file, baseUrl, token, playerName);
+            return StockupConfig.save(file, baseUrl, token, playerName, hud);
         }
 
         /** 改地址后写回。 */
         public Resolved withBaseUrl(String newBaseUrl) {
             return new Resolved(newBaseUrl, SOURCE_CONFIG_FILE, token, tokenSource, playerName, file,
-                    fileExisted, fileCorrupted, false);
+                    fileExisted, fileCorrupted, false, hud);
         }
 
         public Resolved withToken(String newToken) {
             return new Resolved(baseUrl, baseUrlSource, newToken, SOURCE_CONFIG_FILE, playerName, file,
-                    fileExisted, fileCorrupted, false);
+                    fileExisted, fileCorrupted, false, hud);
         }
 
         public Resolved withPlayerName(String newName) {
             return new Resolved(baseUrl, baseUrlSource, token, tokenSource, newName, file,
-                    fileExisted, fileCorrupted, false);
+                    fileExisted, fileCorrupted, false, hud);
+        }
+
+        /** 改 HUD 设置（设置界面每次改动都走这里 + save()）。 */
+        public Resolved withHud(HudSettings newHud) {
+            return new Resolved(baseUrl, baseUrlSource, token, tokenSource, playerName, file,
+                    fileExisted, fileCorrupted, false, newHud == null ? HudSettings.defaults() : newHud);
         }
 
         public Resolved saved() {
             return new Resolved(baseUrl, baseUrlSource, token, tokenSource, playerName, file,
-                    fileExisted, fileCorrupted, true);
+                    fileExisted, fileCorrupted, true, hud);
+        }
+
+        public HudSettings hudOrDefault() {
+            return hud == null ? HudSettings.defaults() : hud;
         }
     }
 
@@ -102,12 +112,17 @@ public final class StockupConfig {
         return gameDir.resolve(configDirName).resolve(FILE_NAME);
     }
 
-    /** 直接给定连接参数（测试/一次性用），不落盘。 */
+    /** 直接给定连接参数（测试/一次性用），不落盘；HUD 设置取默认。 */
     public static Resolved of(String baseUrl, String token) {
+        return of(baseUrl, token, HudSettings.defaults());
+    }
+
+    public static Resolved of(String baseUrl, String token, HudSettings hud) {
         String base = baseUrl == null || baseUrl.isBlank() ? Contract.DEFAULT_BASE_URL : baseUrl.trim();
         String tok = token == null ? "" : token.trim();
         return new Resolved(base, tok.isEmpty() ? SOURCE_DEFAULT : SOURCE_CONFIG_FILE, tok,
-                tok.isEmpty() ? SOURCE_NONE : SOURCE_CONFIG_FILE, "", null, true, false, false);
+                tok.isEmpty() ? SOURCE_NONE : SOURCE_CONFIG_FILE, "", null, true, false, false,
+                hud == null ? HudSettings.defaults() : hud);
     }
 
     /** 默认加载：配置文件 + 系统环境变量 + 旧 token 文件。 */
@@ -124,6 +139,7 @@ public final class StockupConfig {
      */
     public static Resolved load(Path configFile, Map<String, String> env, Path legacyTokenFile) {
         Map<String, String> fileValues = new LinkedHashMap<>();
+        HudSettings hud = HudSettings.defaults();
         boolean existed = false;
         boolean corrupted = false;
         if (configFile != null && Files.isRegularFile(configFile)) {
@@ -133,9 +149,15 @@ public final class StockupConfig {
                 putIfPresent(fileValues, "baseUrl", Json.strOrNull(json, "baseUrl"));
                 putIfPresent(fileValues, "token", Json.strOrNull(json, "token"));
                 putIfPresent(fileValues, "playerName", Json.strOrNull(json, "playerName"));
+                // 旧配置没有 hud 字段 → 用默认值补（不算损坏）；多出/缺少子字段也容错
+                Object rawHud = json.get("hud");
+                if (rawHud instanceof Map<?, ?>) {
+                    hud = HudSettings.fromJson(Json.asObject(rawHud));
+                }
             } catch (IOException | RuntimeException e) {
                 // 损坏的 JSON：不崩，整份文件当没读到，继续走环境变量/默认值
                 fileValues.clear();
+                hud = HudSettings.defaults();
                 corrupted = true;
             }
         }
@@ -180,15 +202,21 @@ public final class StockupConfig {
             // 首次启动自动创建（若环境变量已给出值就写进模板，省得玩家再手改）
             String seedBase = blankToNull(environment.get(ENV_BASE_URL));
             written = save(configFile, seedBase == null ? Contract.DEFAULT_BASE_URL : seedBase,
-                    tokenSource.equals(SOURCE_ENV) ? token : "", "");
+                    tokenSource.equals(SOURCE_ENV) ? token : "", "", hud);
         }
 
         return new Resolved(baseUrl, baseUrlSource, token, tokenSource, playerName, configFile, existed,
-                corrupted, written);
+                corrupted, written, hud);
     }
 
-    /** 写配置文件（父目录自动建）。 */
+    /** 写配置文件（父目录自动建）。HUD 设置取默认值。 */
     public static boolean save(Path configFile, String baseUrl, String token, String playerName) {
+        return save(configFile, baseUrl, token, playerName, HudSettings.defaults());
+    }
+
+    /** 写配置文件（父目录自动建），HUD 设置一起写进 {@code "hud"} 子对象。 */
+    public static boolean save(Path configFile, String baseUrl, String token, String playerName,
+                               HudSettings hud) {
         if (configFile == null) {
             return false;
         }
@@ -202,6 +230,7 @@ public final class StockupConfig {
             json.put("baseUrl", baseUrl == null ? "" : baseUrl);
             json.put("token", token == null ? "" : token);
             json.put("playerName", playerName == null ? "" : playerName);
+            json.put("hud", (hud == null ? HudSettings.defaults() : hud).toJson());
             Files.writeString(configFile, Json.write(json) + System.lineSeparator(), StandardCharsets.UTF_8);
             return true;
         } catch (IOException | RuntimeException e) {
@@ -216,6 +245,7 @@ public final class StockupConfig {
         json.put("baseUrl", Contract.DEFAULT_BASE_URL);
         json.put("token", "");
         json.put("playerName", "");
+        json.put("hud", HudSettings.defaults().toJson());
         return Json.write(json);
     }
 

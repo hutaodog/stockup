@@ -107,9 +107,15 @@ public final class HudModel {
 
     /** 由服务端任务列表建表：按缺降序，完成项沉底。 */
     public static HudModel build(List<Contract.TaskDto> tasks) {
+        return build(tasks, SortMode.MISSING_DESC);
+    }
+
+    /** 由服务端任务列表建表，可指定排序（设置界面「按名称」）。 */
+    public static HudModel build(List<Contract.TaskDto> tasks, SortMode mode) {
         if (tasks == null || tasks.isEmpty()) {
             return empty();
         }
+        SortMode sortMode = mode == null ? SortMode.MISSING_DESC : mode;
         List<Row> rows = new ArrayList<>(tasks.size());
         int completed = 0;
         for (Contract.TaskDto t : tasks) {
@@ -126,17 +132,24 @@ public final class HudModel {
             rows.add(new Row(t.materialId(), name, need, delivered, t.confirmed(),
                     StackMath.missing(need, delivered), done));
         }
-        // 未完成在前按缺降序（缺相同按 materialId 升序保证确定性），完成项保持服务端顺序沉底。
-        rows.sort((a, b) -> {
-            if (a.done() != b.done()) {
-                return a.done() ? 1 : -1;
-            }
-            if (a.done()) {
-                return 0;
-            }
-            int c = Long.compare(b.missing(), a.missing());
-            return c != 0 ? c : a.materialId().compareTo(b.materialId());
-        });
+        if (sortMode == SortMode.NAME) {
+            rows.sort((a, b) -> {
+                int byName = a.name().compareTo(b.name());
+                return byName != 0 ? byName : a.materialId().compareTo(b.materialId());
+            });
+        } else {
+            // 未完成在前按缺降序（缺相同按 materialId 升序保证确定性），完成项保持服务端顺序沉底。
+            rows.sort((a, b) -> {
+                if (a.done() != b.done()) {
+                    return a.done() ? 1 : -1;
+                }
+                if (a.done()) {
+                    return 0;
+                }
+                int c = Long.compare(b.missing(), a.missing());
+                return c != 0 ? c : a.materialId().compareTo(b.materialId());
+            });
+        }
         return new HudModel(rows, completed, rows.size());
     }
 
@@ -146,7 +159,15 @@ public final class HudModel {
 
     /** 面板只放得下 24 行，多的截掉（截图里 3×8=24）。 */
     public List<Row> visibleRows() {
-        return rows.size() <= MAX_ROWS ? rows : rows.subList(0, MAX_ROWS);
+        return visibleRows(MAX_ROWS);
+    }
+
+    /** 按设置里的"最多显示多少项"截断（8/12/16 行 × 3 列 = 24/36/48）。 */
+    public List<Row> visibleRows(int maxItems) {
+        if (maxItems <= 0 || rows.size() <= maxItems) {
+            return rows;
+        }
+        return rows.subList(0, maxItems);
     }
 
     public int completed() {

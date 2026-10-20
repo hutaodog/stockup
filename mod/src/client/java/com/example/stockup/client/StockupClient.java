@@ -6,16 +6,15 @@ import com.example.stockup.core.ContainerScan;
 import com.example.stockup.core.ModSession;
 import com.example.stockup.core.StockupCommand;
 import com.example.stockup.core.StockupConfig;
+import com.example.stockup.core.StockupKeysInfo;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -33,7 +32,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
-import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,15 +59,13 @@ public class StockupClient implements ClientModInitializer {
     public static final String MOD_ID = "stockup";
     /** 目标 MC 版本（任务书 §5：视频里是 26.1.2，按用户当前版本 26.2 做）。 */
     public static final String MC_VERSION = "26.2";
-    public static final String MOD_VERSION = "1.0.3";
+    public static final String MOD_VERSION = "1.1.0";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
     /** 连接配置：config/stockup.json → 环境变量 → 旧 token 文件 → 默认值（见 {@link StockupConfig}）。 */
     private static StockupConfig.Resolved config;
     private static ModSession session;
-    private static KeyMapping toggleHudKey;
-    private static boolean hudVisible = true;
 
     /** 最近一次右键的容器（UseBlockCallback 里记）。 */
     private static BlockPos lastContainerPos;
@@ -92,40 +88,43 @@ public class StockupClient implements ClientModInitializer {
         if (!config.tokenConfigured()) {
             LOGGER.warn("[stockup] 还没有桥接令牌：用 /stockup token <令牌> 填，或找管理员要");
         }
+        LOGGER.info("[stockup] 读到的 HUD 设置：{}", config.hudOrDefault().toJson());
 
-        toggleHudKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-                "key.stockup.toggle_hud",
-                GLFW.GLFW_KEY_F6,
-                KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "stockup"))));
+        // 1.1.0：两个组合键（Ctrl+G 大图 / Ctrl+H 开关 HUD），注册进「控制 → 备货清单」
+        StockupKeys.register();
 
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
                 Identifier.fromNamespaceAndPath(MOD_ID, "hud"),
-                (extractor, deltaTracker) -> {
-                    if (hudVisible) {
-                        StockupHud.render(extractor, session);
-                    }
-                });
+                (extractor, deltaTracker) -> StockupHud.render(extractor, session));
 
         ClientTickEvents.END_CLIENT_TICK.register(StockupClient::onEndTick);
         UseBlockCallback.EVENT.register(StockupClient::onUseBlock);
         ScreenEvents.AFTER_INIT.register(StockupClient::onScreenInit);
         StockupCommands.register();
 
-        LOGGER.info("[stockup] 初始化完成：备货 HUD(F6) + 容器一键入库 + 5 秒心跳；显式容器类型 {} 种",
+        LOGGER.info("[stockup] 初始化完成：备货 HUD({}) + 大图({}) + 容器一键入库 + 5 秒心跳；显式容器类型 {} 种",
+                StockupKeysInfo.toggleHudDisplayName(), StockupKeysInfo.boardDisplayName(),
                 VanillaContainers.explicitCount());
     }
 
-    // ------------------------------------------------------------ 心跳 / 开关
+    // ------------------------------------------------------------ 心跳 / 快捷键
 
     private static void onEndTick(Minecraft mc) {
-        if (toggleHudKey != null) {
-            while (toggleHudKey.consumeClick()) {
-                hudVisible = !hudVisible;
+        // Ctrl+H：隐藏/显示 HUD（走设置里的 visible，会持久化）
+        if (StockupKeys.consumeWithControl(StockupKeys.TOGGLE_HUD)) {
+            ModSession s = session(mc);
+            if (s != null) {
+                boolean visible = s.toggleHudVisible();
                 if (mc.player != null) {
                     mc.player.sendSystemMessage(Component.literal(
-                            hudVisible ? "[备货] HUD 已开启（F6 关闭）" : "[备货] HUD 已关闭（F6 开启）"));
+                            visible ? "[备货] HUD 已显示（" + StockupKeysInfo.toggleHudDisplayName() + " 隐藏）"
+                                    : "[备货] HUD 已隐藏（" + StockupKeysInfo.toggleHudDisplayName() + " 显示）"));
                 }
             }
+        }
+        // Ctrl+G：打开/关闭备货任务大图
+        if (StockupKeys.consumeWithControl(StockupKeys.OPEN_BOARD)) {
+            openBoard();
         }
 
         ModSession s = session(mc);
@@ -266,8 +265,43 @@ public class StockupClient implements ClientModInitializer {
                 }
             });
             LOGGER.info("[stockup] 会话建立：{} ({})", mc.player.getName().getString(), mc.player.getUUID());
+            // 1.1.0：把配置文件里的 HUD 设置灌进来；之后每次设置改动都写回 config/stockup.json
+            session.loadHudSettings(config.hudOrDefault());
+            session.setSettingsListener(() -> {
+                config = config.withHud(session.hudSettings());
+                boolean saved = config.save();
+                LOGGER.info("[stockup] HUD 设置已更新：{} → {}", session.hudSettings().toJson(),
+                        saved ? "已写回配置文件" : "写配置文件失败（仅本次运行生效）");
+            });
         }
         return session;
+    }
+
+    // ------------------------------------------------------------ 界面（1.1.0）
+
+    /** Ctrl+G / {@code /stockup menu}：打开备货任务大图。 */
+    static void openBoard() {
+        Minecraft mc = Minecraft.getInstance();
+        ModSession s = session(mc);
+        if (s == null) {
+            feedback(mc, "[备货] 还没进世界，先进游戏再打开备货大图");
+            return;
+        }
+        mc.setScreenAndShow(new TaskBoardScreen(s, parent ->
+                mc.setScreenAndShow(new SettingsScreen(s, parent))));
+    }
+
+    /** 打开设置界面（{@code /stockup menu} 之外的入口，也可从大图里进）。 */
+    static void openSettings() {
+        Minecraft mc = Minecraft.getInstance();
+        ModSession s = session;
+        if (s == null) {
+            feedback(mc, "[备货] 还没进世界，先进游戏再打开设置");
+            return;
+        }
+        TaskBoardScreen board = new TaskBoardScreen(s, parent ->
+                mc.setScreenAndShow(new SettingsScreen(s, parent)));
+        mc.setScreenAndShow(new SettingsScreen(s, board));
     }
 
     // ------------------------------------------------------------ 容器识别
