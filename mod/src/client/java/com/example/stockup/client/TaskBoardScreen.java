@@ -344,10 +344,18 @@ public class TaskBoardScreen extends Screen {
             refresh();
             return true;
         }
-        // Ctrl+G 再按一次关闭（组合键在这里也认）
-        if (key == GLFW.GLFW_KEY_G && StockupKeys.controlDown()) {
-            onClose();
-            return true;
+        // 1.2.0：再按一次「备货大图」组合键就关掉（键位可改，所以比的是组合键）
+        if (session != null) {
+            com.example.stockup.core.KeyCombo boardCombo =
+                    session.keyBindings().of(com.example.stockup.core.StockupKeysInfo.KeyAction.BOARD);
+            String token = StockupKeys.tokenOf(key);
+            if (token.equals(boardCombo.key())
+                    && boardCombo.ctrl() == StockupKeys.ctrlDown()
+                    && boardCombo.alt() == StockupKeys.altDown()
+                    && boardCombo.shift() == StockupKeys.shiftDown()) {
+                onClose();
+                return true;
+            }
         }
         return super.keyPressed(event);
     }

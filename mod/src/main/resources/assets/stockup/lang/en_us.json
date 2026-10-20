@@ -1,5 +1,6 @@
 {
   "key.categories.stockup": "Stockup",
-  "key.stockup.open_board": "Open stockup board (Ctrl+G)",
-  "key.stockup.toggle_hud": "Toggle stockup HUD (Ctrl+H)"
+  "key.stockup.open_board": "Open stockup board (Ctrl+F7)",
+  "key.stockup.open_settings": "Open stockup settings (Ctrl+F9)",
+  "key.stockup.toggle_hud": "Toggle stockup HUD (Ctrl+F10)"
 }

@@ -119,5 +119,38 @@
     * **没能做的人工项（如实记录）**：`Ctrl+G` 真按键开大图、设置界面里拖滑块/点按钮这些需要人手操作，我没有输入注入手段；这两处的**数据与文案逻辑**由 128 个纯 Java 用例覆盖（`TaskBoardModel` / `HudSettings` / `StockupKeysInfo`），Screen 的绘制与输入只在编译与启动层面验证过（游戏能起到主菜单、无异常）。取证后两台游戏进程都已停掉，无残留 java 进程。
 59. **反向验证（1.1.0）**：同时把 ① `HudSettings.clamp`/`snapMaxRows` 改成直接 return、② `DEFAULT_HUD_KEY` 改回 `key.keyboard.5` → 复跑：**7 条变红** —— `①clamp`（`expected: <1.0> but was: <5.0>`）、`①maxRows`（`expected: <8> but was: <3>`）、步进（`expected: <1.0> but was: <1.05>`）、alpha（`expected: <255> but was: <765>`）、JSON clamp、`⑦默认键位`（`expected: <key.keyboard.h> but was: <key.keyboard.5>`）、`⑧旧值迁移`；改回后 build+test 双双绿。
 
+---
+
+## 第七轮：配对状态修正 + 键位换 F 区 + 模组菜单/改键 → **1.2.0**
+
+60. **①【bug】没绑定却显示「已配对」（真机）**：用户配置文件里残留 `"playerName":"Ayanami005"`（服务端重置过库），HUD 却显示已配对。
+    **根因定性**：1.1.0 及以前，配对状态的显示路径上混进了"本地缓存的 playerName / 上一次成功过"的乐观痕迹，而**唯一权威来源应当是最近一次 handshake 响应的 `bound` 字段**。
+    **修法**：`ModSession` 引入 `PairStatus{UNKNOWN, OFFLINE, UNBOUND, BOUND}` 与 `pairStatusText()`：
+    * `bound=true` → `BOUND`（文案「已配对：<服务端返回的名字>」）；
+    * `bound=false` → `UNBOUND`（「未配对：网页领码后 /stockup bind <码>」）；
+    * 请求失败 / 401 / 进队列 → `OFFLINE`（「未配对·未连接（上次握手：…）」）；
+    * 没握手过 → `UNKNOWN`（「未配对·未连接（还没握手成功）」）；
+    * 握手响应体坏掉（拿不到 bound）→ 按 `OFFLINE` 处理，**绝不猜**；
+    * `bound()` 改成 `pairStatus == BOUND` 的派生值，HUD/设置/status 全部走它；`boundName` 降级为纯展示字段，**不再参与任何判断**。
+    * `playerName` 仍然会在配对成功后写进配置，但只用来显示，不影响配对状态。
+61. **②【bug】默认快捷键撞车（上一轮判断有误，已更正）**：实测玩家整合 184 条绑定里 `G` 被 `voice_chat_group / push_to_talk / quickActions / debug.showChunkBorders / punchy` 占、`H` 被 `durabilityviewer / hide_icons / debug.showAdvancedTooltips` 占。
+    **新默认**：`Ctrl+F7` 备货大图 / `Ctrl+F9` 模组设置 / `Ctrl+F10` 隐藏显示 HUD（三个都注册进「控制 → 备货清单」，`KeyMapping.Category` 不变）。
+    **迁移**：`StockupKeysInfo.KeyAction` 带旧默认清单（BOARD: `key.keyboard.g`；HUD: `key.keyboard.h` + 1.0.x 的 `key.keyboard.5`；SETTINGS 新增无旧值）。`StockupKeys.applyBindings` 的判定顺序：① 已经是目标键 → 不动；② 是旧默认 → 改成新默认 + warn；③ **玩家在 vanilla 控制里手动改过 → 原样保留**（用 `getDefaultKey()` 区分"没动过"和"改过"）；④ 没动过且配置要求不同（用户在设置界面改过键）→ 以配置为准。
+62. **③【新需求】能从模组菜单和快捷键改设置**：
+    * `fabric.mod.json` 加可选 `entrypoints.modmenu → com.example.stockup.client.ModMenuIntegration` + `suggests.modmenu`（**没有进 depends**，没装 ModMenu 时这个类不会被加载，`NoClassDefFoundError` 不会出现，其它功能照常——本次实机日志里就没有任何 `terraformers` 相关错误）；
+    * 编译期用本机现成的 `F:\ddddddd\mods-26.2\modmenu-20.0.3.jar`，复制到项目 `libs/` 后 `compileOnly files('libs/modmenu-20.0.3.jar')`——离线可复现、**不会被打进 jar**（实测 jar 内 `terraformers` 类 0 个）；
+    * `/stockup menu` 开大图、`Ctrl+F9` 直接开设置、大图里「设置」按钮、ModMenu 齿轮四个入口都指向同一套 `SettingsScreen`。
+    * 设置界面新增**快捷键区块**（三行，每行右边一个按钮显示当前组合键，点一下进入「按下新的组合键…」捕获态；只按修饰键不算，`Esc` 取消）→ 确定后 `KeyCombo`（`ctrl+f7` / `alt+x` / `f8` 这种字符串）写进配置并立即 `setKey` 生效；**冲突检测**在捕获后枚举 `mc.options.keyMappings` 比"目标键"，命中就在 toast 里显示黄字「该键已被 xxx 占用（仅字母键可见，组合键前缀无法检测）」，但**允许保存**。
+    * 配置结构追加 `"keys": {"openBoard":"ctrl+f7","openSettings":"ctrl+f9","toggleHud":"ctrl+f10"}`；缺段/缺行/非法值都回默认，**不算损坏文件**。
+63. **新增用例 17 个（128 → 145）**：`PairStatusTest` 7（bound=true → 已配对；bound=false → 未配对 + 提示；连不上 → 未配对·未连接；有 playerName 但没握手 → 仍未配对；配对码 404 → 未配对；配对成功 → 已配对；握手响应坏掉 → 未配对）、`KeyBindingsTest` 6（默认 F7/F9/F10、组合键解析与非法值回退、迁移与"手动改过不迁移"、配置容错、冲突文案、ModMenu 入口静态存在）、`StockupKeysInfoTest` 5（重写：动作元数据、旧值清单、键名显示、token 映射、迁移边界）、`StockupConfigTest` +2（旧配置缺 `keys` 补默认、快捷键持久化往返）。
+64. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL`，产物 **`build\libs\stockup-1.2.0.jar`（181,824 B）**，jar 内 `fabric.mod.json` `"version":"1.2.0"` + `modmenu` 入口 + `suggests`、`lang` 含 `open_settings`、`ModMenuIntegration.class` 在、`terraformers` 类 0、测试类 0；旧 1.1.0 产物已删。`.\gradlew.bat test --rerun-tasks` → **tests=145 failures=0 errors=0 skipped=0**。
+65. **实机自测（runClient 三次，均无 crash）**：
+    * 第一次（冷启动，先删 `run\config`）：配置自动创建且**带 `keys` 段** `{"openBoard":"ctrl+f7","openSettings":"ctrl+f9","toggleHud":"ctrl+f10"}`；日志 `[stockup] 快捷键已注册：备货大图 = Ctrl+F7，模组设置 = Ctrl+F9，隐藏/显示 HUD = Ctrl+F10（类别：key.categories.stockup）`；无 `NoClassDefFound`（ModMenu 没装也没事）。
+    * 第二次（把配置改成 `alt+b` / `f8` / `ctrl+shift+h` 重启）：读回正确；此时发现"只改配置的组合键在**进世界前**不会应用"，于是把 `applyBindings` 提前到 `onInitializeClient`（顺手把初始化日志改成显示实际组合键）。
+    * 第三次：日志出现 `备货大图 按配置设成 Alt+B` / `模组设置 按配置设成 F8` / `隐藏/显示 HUD 按配置设成 Ctrl+Shift+H`，**自定义键在启动时就生效**；三轮都无异常，取证后进程已停。
+    * 仍然需要人手的部分（如实记录）：真按 `Ctrl+F7/F9/F10` 触发界面、在设置界面里点按钮捕获新键——没有输入注入手段，这些交互的数据/logic 由 145 个纯 Java 用例覆盖，Screen 只在编译+启动层面验证。
+66. **反向验证（1.2.0）**：同时把 ① `doHandshake` 里的 `pairStatus = resp.bound() ? BOUND : UNBOUND` 改成无条件 `BOUND`（还原"乐观配对"）、② 默认组合键改回 `G`/`H` 并把旧值清单清空 → 复跑：**10 条变红**（`PairStatusTest`：bound=false 仍显示已配对、旧 playerName 也算已配对；`KeyBindingsTest`：④默认值、⑧迁移、配置容错；`StockupKeysInfoTest`：元数据/旧值清单/迁移边界/键名映射）；改回后 build+test 双双绿。
+
+
 
 

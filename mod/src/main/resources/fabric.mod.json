@@ -3,7 +3,7 @@
 	"id": "stockup",
 	"version": "${version}",
 	"name": "Stockup Bridge",
-	"description": "备货 HUD + 任意容器一键入库 + 心跳上报（纯客户端）。对接网页端「方块清单」桥接接口。",
+	"description": "备货 HUD + 任意容器一键入库 + 备货任务大图 + 心跳上报（纯客户端）。对接网页端「方块清单」桥接接口。",
 	"authors": [
 		"stockup"
 	],
@@ -13,6 +13,9 @@
 	"entrypoints": {
 		"client": [
 			"com.example.stockup.client.StockupClient"
+		],
+		"modmenu": [
+			"com.example.stockup.client.ModMenuIntegration"
 		]
 	},
 	"depends": {
@@ -20,5 +23,8 @@
 		"minecraft": "~26.2",
 		"java": ">=25",
 		"fabric-api": "*"
+	},
+	"suggests": {
+		"modmenu": "*"
 	}
 }

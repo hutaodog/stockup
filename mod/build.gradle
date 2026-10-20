@@ -24,6 +24,9 @@ dependencies {
 	// 26.x 无需重映射，用 implementation 而不是 modImplementation
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	// ModMenu 是**可选**集成：只用来编译 ModMenuIntegration，不进 jar、不进 runtime classpath。
+	// jar 放在项目 libs/ 里（离线可复现），ModMenu 不在时这个类根本不会被加载。
+	compileOnly files('libs/modmenu-20.0.3.jar')
 }
 
 processResources {

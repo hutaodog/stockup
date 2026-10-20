@@ -53,6 +53,8 @@ final class StubBridgeServer implements AutoCloseable {
     private volatile String pairBody = "{\"ok\":true,\"bound\":true,\"playerName\":\"zxdnb\"}";
     /** /api/v1/ingest 的响应覆盖（null = 走正常增量语义）。 */
     private volatile String ingestOverride;
+    /** /api/v1/handshake 的响应覆盖（null = 正常体）。 */
+    private volatile String handshakeBody;
 
     StubBridgeServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -101,6 +103,11 @@ final class StubBridgeServer implements AutoCloseable {
     /** 覆盖 /api/v1/ingest 的响应体（测 ok=false / rejected）；传 null 恢复正常增量语义。 */
     void setIngestOverride(String body) {
         this.ingestOverride = body;
+    }
+
+    /** 覆盖 /api/v1/handshake 的响应体（测"响应体坏掉"）；传 null 恢复默认。 */
+    void setHandshakeBody(String body) {
+        this.handshakeBody = body;
     }
 
     List<Req> requests() {
@@ -182,7 +189,8 @@ final class StubBridgeServer implements AutoCloseable {
         }
 
         switch (path) {
-            case "/api/v1/handshake" -> respond(exchange, 200, "{\"ok\":true,\"bound\":" + handshakeBound
+            case "/api/v1/handshake" -> respond(exchange, 200, handshakeBody != null ? handshakeBody
+                    : "{\"ok\":true,\"bound\":" + handshakeBound
                     + ",\"playerName\":\"" + handshakePlayerName + "\"}");
             case "/api/v1/tasks" -> respond(exchange, 200, tasksJson);
             case "/api/v1/ingest" -> respond(exchange, 200,

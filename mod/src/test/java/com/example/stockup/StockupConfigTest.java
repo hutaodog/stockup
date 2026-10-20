@@ -4,8 +4,11 @@ import com.example.stockup.core.BridgeClient;
 import com.example.stockup.core.Contract;
 import com.example.stockup.core.HudSettings;
 import com.example.stockup.core.Json;
+import com.example.stockup.core.KeyBindings;
+import com.example.stockup.core.KeyCombo;
 import com.example.stockup.core.SortMode;
 import com.example.stockup.core.StockupConfig;
+import com.example.stockup.core.StockupKeysInfo;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -265,6 +268,56 @@ class StockupConfigTest {
         assertEquals(12, cfg.hudOrDefault().maxRows(), "字符串数字也要认");
         assertEquals(SortMode.NAME, cfg.hudOrDefault().sort());
         assertEquals(true, cfg.hudOrDefault().visible(), "缺的字段用默认值");
+    }
+
+    @Test
+    @DisplayName("② 旧配置没有 keys 段 → 补默认 Ctrl+F7/F9/F10，且不算损坏")
+    void legacyConfigWithoutKeysGetsDefaults(@TempDir Path dir) throws IOException {
+        Path file = write(dir, "{\"baseUrl\":\"http://old:8787\",\"token\":\"T\",\"playerName\":\"Ayanami005\","
+                + "\"hud\":{\"opacity\":0.5}}");
+
+        StockupConfig.Resolved cfg = StockupConfig.load(file, Map.of(), null);
+
+        assertFalse(cfg.fileCorrupted(), "缺 keys 段不是损坏文件");
+        assertEquals("http://old:8787", cfg.baseUrl(), "连接信息必须保住");
+        assertEquals(KeyBindings.defaults(), cfg.keysOrDefault());
+        assertEquals("ctrl+f7", cfg.keysOrDefault().openBoard().format());
+        assertEquals("ctrl+f9", cfg.keysOrDefault().openSettings().format());
+        assertEquals("ctrl+f10", cfg.keysOrDefault().toggleHud().format());
+        // 旧配置里的 playerName 只是展示用，不影响任何配对判断（配对逻辑见 PairStatusTest）
+        assertEquals("Ayanami005", cfg.playerName());
+    }
+
+    @Test
+    @DisplayName("② 快捷键持久化往返：改完写回、重进游戏读回来一模一样")
+    void keyBindingsRoundTripThroughFile(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve(StockupConfig.FILE_NAME);
+        StockupConfig.Resolved cfg = StockupConfig.load(file, Map.of(), null);
+
+        KeyBindings custom = cfg.keysOrDefault()
+                .with(StockupKeysInfo.KeyAction.BOARD, KeyCombo.parse("alt+b"))
+                .with(StockupKeysInfo.KeyAction.SETTINGS, KeyCombo.parse("f8"))
+                .with(StockupKeysInfo.KeyAction.HUD, KeyCombo.parse("ctrl+shift+h"));
+
+        assertTrue(cfg.withKeys(custom).save(), "写回要成功");
+
+        StockupConfig.Resolved reloaded = StockupConfig.load(file, Map.of(), null);
+        assertEquals(custom, reloaded.keysOrDefault(), "重进游戏后快捷键必须还在");
+        assertEquals("alt+b", reloaded.keysOrDefault().openBoard().format());
+        assertEquals("f8", reloaded.keysOrDefault().openSettings().format());
+        assertEquals("ctrl+shift+h", reloaded.keysOrDefault().toggleHud().format());
+
+        // 文件里是 keys 子对象
+        Map<String, Object> raw = Json.parseObject(Files.readString(file, StandardCharsets.UTF_8));
+        Map<String, Object> keys = Json.asObject(raw.get("keys"));
+        assertEquals("alt+b", keys.get("openBoard"));
+        assertEquals("f8", keys.get("openSettings"));
+        assertEquals("ctrl+shift+h", keys.get("toggleHud"));
+
+        // 改连接信息/改 HUD 设置时 keys 不能被冲掉
+        StockupConfig.Resolved afterUrl = reloaded.withBaseUrl("http://new2:8787");
+        assertTrue(afterUrl.save());
+        assertEquals(custom, StockupConfig.load(file, Map.of(), null).keysOrDefault());
     }
 }
 

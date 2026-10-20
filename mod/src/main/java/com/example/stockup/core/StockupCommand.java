@@ -107,10 +107,11 @@ public final class StockupCommand {
      *
      * @param progress 进度摘要（{@link HudModel#progressSummary()}；HUD 行里不显示 confirmed，
      *                 但在这里保留「网页已确认」信息，方便排查"为什么行尾有（网页待确认）"）
+     * @param pairText 配对状态文案（1.2.0：只来自 handshake 的 bound，见 {@code ModSession#pairStatusText()}）
      */
     public record StatusView(String baseUrl, String baseUrlSource, boolean tokenConfigured, String tokenSource,
                              String playerUuid, String playerName, String lastHandshake, boolean bound,
-                             String boundName, String configFile, String progress) {
+                             String boundName, String configFile, String progress, String pairText) {
     }
 
     public static List<String> statusLines(StatusView view) {
@@ -120,9 +121,10 @@ public final class StockupCommand {
                 + "，配置文件：" + view.configFile());
         lines.add(PREFIX + "玩家：" + view.playerName() + "（" + view.playerUuid() + "）");
         lines.add(PREFIX + "上次握手：" + view.lastHandshake());
-        lines.add(PREFIX + "配对状态：" + (view.bound()
-                ? "已配对：" + view.boundName()
-                : "未配对，用 /stockup bind <配对码> 绑定"));
+        lines.add(PREFIX + "配对状态：" + (view.pairText() == null || view.pairText().isBlank()
+                ? (view.bound() ? "已配对" + (view.boundName() == null ? "" : "：" + view.boundName())
+                : "未配对，用 /stockup bind <配对码> 绑定")
+                : view.pairText()));
         lines.add(PREFIX + "进度：" + (view.progress() == null || view.progress().isBlank()
                 ? "还没有任务" : view.progress()));
         return lines;
@@ -131,11 +133,16 @@ public final class StockupCommand {
     public static List<String> helpLines() {
         List<String> lines = new ArrayList<>();
         lines.add(PREFIX + "备货模组命令：");
-        lines.add("  /stockup menu —— 打开「备货任务大图」（也能按 " + StockupKeysInfo.boardDisplayName() + "）");
+        lines.add("  /stockup menu —— 打开「备货任务大图」（也能按 "
+                + StockupKeysInfo.KeyAction.BOARD.defaultCombo().displayName() + "）");
         lines.add("  /stockup status —— 看连接地址、令牌、UUID、上次握手、配对状态");
         lines.add("  /stockup bind <配对码> —— 用网页上领的配对码绑定你的账号");
         lines.add("  /stockup url <baseUrl> —— 改网站地址并写回 config/stockup.json");
         lines.add("  /stockup token <令牌> —— 改桥接令牌并写回 config/stockup.json");
+        lines.add("  快捷键：大图 " + StockupKeysInfo.KeyAction.BOARD.defaultCombo().displayName()
+                + "，设置 " + StockupKeysInfo.KeyAction.SETTINGS.defaultCombo().displayName()
+                + "，HUD " + StockupKeysInfo.KeyAction.HUD.defaultCombo().displayName()
+                + "（可在 模组设置 里改）");
         return lines;
     }
 

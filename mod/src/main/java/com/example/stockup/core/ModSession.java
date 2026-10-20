@@ -56,7 +56,9 @@ public final class ModSession {
     private volatile String buttonLabel = BUTTON_READY;
     private volatile String message = "";
     private volatile String status = "未连接";
-    private volatile boolean bound;
+    /** 1.2.0：配对状态只由最近一次 handshake 的 bound 决定（playerName 仅作展示）。 */
+    private volatile PairStatus pairStatus = PairStatus.UNKNOWN;
+    private volatile Contract.HandshakeResp lastHandshake;
     private volatile String boundName;
     private volatile Contract.IngestResp lastIngest;
     private volatile IngestOutcome lastOutcome;
@@ -74,6 +76,11 @@ public final class ModSession {
     /** 1.1.0 HUD 显示设置（设置界面改这里，客户端负责持久化）。 */
     private volatile HudSettings hudSettings = HudSettings.defaults();
     private volatile Runnable settingsListener = () -> {
+    };
+
+    /** 1.2.0：三个快捷键的组合键绑定（设置界面里能改，客户端负责常驻生效 + 持久化）。 */
+    private volatile KeyBindings keyBindings = KeyBindings.defaults();
+    private volatile Runnable keyBindingsListener = () -> {
     };
 
     /** Bug 2 的兜底状态：连续失败计数 / 累计失败 / 被限流抑制的条数 / 最后一次错误。 */
@@ -150,17 +157,37 @@ public final class ModSession {
         }
     }
 
+    /**
+     * 握手：**配对状态唯一的权威来源**（1.2.0 修 bug：以前"已配对"会被本地缓存的 playerName 误导）。
+     *
+     * <ul>
+     *   <li>响应 {@code bound=true} → {@link PairStatus#BOUND}</li>
+     *   <li>响应 {@code bound=false} → {@link PairStatus#UNBOUND}（附可操作提示）</li>
+     *   <li>请求失败 / 401 / 队列化 → {@link PairStatus#OFFLINE}，绝不乐观显示已配对</li>
+     * </ul>
+     * 这里还会把响应体存进 {@link #lastHandshake()}，界面/命令要显示"上次握手结果"直接读它。
+     */
     private void doHandshake() {
         Contract.HandshakeReq req = new Contract.HandshakeReq(playerUuid, playerName, mcVersion, modVersion);
         BridgeOutbox.Delivery d = outbox.submit(
                 BridgeClient.OutboundCall.post(Contract.PATH_HANDSHAKE, req.toJson(), "handshake"));
-        if (d.sent()) {
-            Contract.HandshakeResp resp = Contract.HandshakeResp.fromJson(Json.parseObject(d.body()));
-            bound = resp.bound();
-            boundName = resp.playerName() == null ? playerName : resp.playerName();
-            status = bound ? "已连接" : "已连接·未绑定";
-        } else {
+        if (!d.sent()) {
+            pairStatus = PairStatus.OFFLINE;
             status = "离线·已入队";
+            return;
+        }
+        try {
+            Contract.HandshakeResp resp = Contract.HandshakeResp.fromJson(Json.parseObject(d.body()));
+            lastHandshake = resp;
+            pairStatus = resp.bound() ? PairStatus.BOUND : PairStatus.UNBOUND;
+            boundName = resp.playerName() == null ? playerName : resp.playerName();
+            status = resp.bound() ? "已连接" : "已连接·未配对";
+        } catch (RuntimeException broken) {
+            // 响应体坏了：拿不到 bound 就当没配对，别猜
+            lastHandshake = null;
+            pairStatus = PairStatus.OFFLINE;
+            status = "握手响应异常";
+            throw broken;
         }
     }
 
@@ -281,6 +308,34 @@ public final class ModSession {
     public void requestImmediateRefresh() {
         heartbeat.reset();
         tick();
+    }
+
+    // ---------------------------------------------------------------- 快捷键绑定（1.2.0）
+
+    public KeyBindings keyBindings() {
+        return keyBindings;
+    }
+
+    /** 启动时把配置里的快捷键灌进来（不触发持久化）。 */
+    public void loadKeyBindings(KeyBindings bindings) {
+        this.keyBindings = bindings == null ? KeyBindings.defaults() : bindings;
+    }
+
+    /** 设置界面改了快捷键：立即生效（客户端重建 KeyMapping 键位）+ 通知持久化。 */
+    public void updateKeyBindings(KeyBindings bindings) {
+        if (bindings == null) {
+            return;
+        }
+        this.keyBindings = bindings;
+        Runnable listener = keyBindingsListener;
+        if (listener != null) {
+            listener.run();
+        }
+    }
+
+    public void setKeyBindingsListener(Runnable listener) {
+        this.keyBindingsListener = listener == null ? () -> {
+        } : listener;
     }
 
     // ---------------------------------------------------------------- 入库
@@ -512,7 +567,8 @@ public final class ModSession {
             BridgeClient.RawResponse raw = client.pairRaw(req);
             Contract.PairResp resp = parsePair(raw.body());
             if (raw.ok() && resp != null && resp.ok()) {
-                bound = true;
+                // 配对码成功 = 服务端明确绑定成功（这是 BOUND 的另一条合法来源）
+                pairStatus = PairStatus.BOUND;
                 boundName = resp.playerName() == null || resp.playerName().isBlank() ? playerName : resp.playerName();
                 status = "已连接";
                 lastPairError = "";
@@ -520,6 +576,10 @@ public final class ModSession {
             }
             String message = pairErrorText(resp, raw.status());
             lastPairError = message;
+            if (resp != null && "code_not_found".equals(resp.error())) {
+                // 服务端明确说没这个码 → 这次绑定失败，就是"未配对"
+                pairStatus = PairStatus.UNBOUND;
+            }
             return new PairOutcome(false, false, message, null);
         } catch (BridgeClient.BridgeException e) {
             String message = "配对失败：" + e.getMessage();
@@ -600,8 +660,46 @@ public final class ModSession {
         return status;
     }
 
+    /** 配对状态枚举（1.2.0）。 */
+    public enum PairStatus {
+        /** 还没握手成功过。 */
+        UNKNOWN,
+        /** 握手失败 / 401 / 进队列：连接本身没通，谈不上配对。 */
+        OFFLINE,
+        /** 握手成功但服务端说 bound=false。 */
+        UNBOUND,
+        /** 握手成功且服务端说 bound=true。 */
+        BOUND
+    }
+
+    /** 当前配对状态；只有 {@link PairStatus#BOUND} 才算"已配对"。 */
+    public PairStatus pairStatus() {
+        return pairStatus;
+    }
+
+    /** 最近一次成功的 handshake 响应（没成功过就是 null）。 */
+    public Contract.HandshakeResp lastHandshake() {
+        return lastHandshake;
+    }
+
+    /**
+     * 界面上显示的配对状态文案。
+     *
+     * <p><b>只在 handshake 的 bound=true 时才说"已配对"</b>；bound=false 给可操作提示；
+     * 连不上/没握手过就说"未配对·未连接"，绝不乐观显示。
+     */
+    public String pairStatusText() {
+        return switch (pairStatus) {
+            case BOUND -> "已配对" + (boundName == null || boundName.isBlank() ? "" : "：" + boundName);
+            case UNBOUND -> "未配对：网页领码后 /stockup bind <码>";
+            case OFFLINE -> "未配对·未连接（上次握手：" + status + "）";
+            case UNKNOWN -> "未配对·未连接（还没握手成功）";
+        };
+    }
+
+    /** 已配对 = 最近一次 handshake 明确 bound=true（或配对码成功）。 */
     public boolean bound() {
-        return bound;
+        return pairStatus == PairStatus.BOUND;
     }
 
     public String boundName() {

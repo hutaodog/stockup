@@ -102,7 +102,8 @@ class StockupCommandTest {
         StockupCommand.StatusView view = new StockupCommand.StatusView(
                 "http://mc.example.com:8787", "配置文件", true, "配置文件",
                 "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "zxdnb", "已连接", true, "zxdnb",
-                "F:\\gd\\config\\stockup.json", "3 完成 / 24 总，已入库 812，其中 2 条待网页确认（已确认 512）");
+                "F:\\gd\\config\\stockup.json", "3 完成 / 24 总，已入库 812，其中 2 条待网页确认（已确认 512）",
+                "已配对：zxdnb");
 
         List<String> lines = StockupCommand.statusLines(view);
 
@@ -120,9 +121,11 @@ class StockupCommandTest {
 
         StockupCommand.StatusView fresh = new StockupCommand.StatusView(
                 "http://127.0.0.1:8787", "默认值", false, "未配置",
-                "uuid", "name", "未连接", false, "", "(无)", "");
+                "uuid", "name", "未连接", false, "", "(无)", "", "未配对：网页领码后 /stockup bind <码>");
         String freshText = String.join("\n", StockupCommand.statusLines(fresh));
         assertTrue(freshText.contains("未配置"), freshText);
         assertTrue(freshText.contains("/stockup bind"), "未配对时要提示怎么配对：" + freshText);
+        assertTrue(freshText.contains("未配对"), "1.2.0：配对状态以 handshake 的 bound 为准：" + freshText);
+        assertFalse(freshText.contains("已配对"), "没绑定就不能说已配对：" + freshText);
     }
 }

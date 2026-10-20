@@ -3,6 +3,7 @@ package com.example.stockup.client;
 import com.example.stockup.core.BridgeClient;
 import com.example.stockup.core.BridgeOutbox;
 import com.example.stockup.core.ContainerScan;
+import com.example.stockup.core.KeyBindings;
 import com.example.stockup.core.ModSession;
 import com.example.stockup.core.StockupCommand;
 import com.example.stockup.core.StockupConfig;
@@ -59,7 +60,7 @@ public class StockupClient implements ClientModInitializer {
     public static final String MOD_ID = "stockup";
     /** 目标 MC 版本（任务书 §5：视频里是 26.1.2，按用户当前版本 26.2 做）。 */
     public static final String MC_VERSION = "26.2";
-    public static final String MOD_VERSION = "1.1.0";
+    public static final String MOD_VERSION = "1.2.0";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
@@ -92,6 +93,8 @@ public class StockupClient implements ClientModInitializer {
 
         // 1.1.0：两个组合键（Ctrl+G 大图 / Ctrl+H 开关 HUD），注册进「控制 → 备货清单」
         StockupKeys.register();
+        // 1.2.0：配置里的 keys 段在启动时就应用到 KeyMapping（不用等进世界），玩家自定义的键则保留
+        StockupKeys.applyBindings(config.keysOrDefault());
 
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
                 Identifier.fromNamespaceAndPath(MOD_ID, "hud"),
@@ -102,29 +105,36 @@ public class StockupClient implements ClientModInitializer {
         ScreenEvents.AFTER_INIT.register(StockupClient::onScreenInit);
         StockupCommands.register();
 
-        LOGGER.info("[stockup] 初始化完成：备货 HUD({}) + 大图({}) + 容器一键入库 + 5 秒心跳；显式容器类型 {} 种",
-                StockupKeysInfo.toggleHudDisplayName(), StockupKeysInfo.boardDisplayName(),
+        LOGGER.info("[stockup] 初始化完成：备货 HUD({}) + 大图({}) + 设置({}) + 容器一键入库 + 5 秒心跳；显式容器类型 {} 种",
+                StockupKeys.displayCombo(StockupKeysInfo.KeyAction.HUD, config.keysOrDefault()),
+                StockupKeys.displayCombo(StockupKeysInfo.KeyAction.BOARD, config.keysOrDefault()),
+                StockupKeys.displayCombo(StockupKeysInfo.KeyAction.SETTINGS, config.keysOrDefault()),
                 VanillaContainers.explicitCount());
     }
 
     // ------------------------------------------------------------ 心跳 / 快捷键
 
     private static void onEndTick(Minecraft mc) {
-        // Ctrl+H：隐藏/显示 HUD（走设置里的 visible，会持久化）
-        if (StockupKeys.consumeWithControl(StockupKeys.TOGGLE_HUD)) {
-            ModSession s = session(mc);
-            if (s != null) {
-                boolean visible = s.toggleHudVisible();
+        // 三个组合键（1.2.0）：Ctrl+F10 HUD / Ctrl+F7 大图 / Ctrl+F9 设置
+        ModSession current = session(mc);
+        if (current != null) {
+            KeyBindings keys = current.keyBindings();
+            if (StockupKeys.consume(StockupKeysInfo.KeyAction.HUD, keys)) {
+                boolean visible = current.toggleHudVisible();
                 if (mc.player != null) {
                     mc.player.sendSystemMessage(Component.literal(
-                            visible ? "[备货] HUD 已显示（" + StockupKeysInfo.toggleHudDisplayName() + " 隐藏）"
-                                    : "[备货] HUD 已隐藏（" + StockupKeysInfo.toggleHudDisplayName() + " 显示）"));
+                            visible ? "[备货] HUD 已显示（" + StockupKeys.displayCombo(
+                                    StockupKeysInfo.KeyAction.HUD, keys) + " 隐藏）"
+                                    : "[备货] HUD 已隐藏（" + StockupKeys.displayCombo(
+                                    StockupKeysInfo.KeyAction.HUD, keys) + " 显示）"));
                 }
             }
-        }
-        // Ctrl+G：打开/关闭备货任务大图
-        if (StockupKeys.consumeWithControl(StockupKeys.OPEN_BOARD)) {
-            openBoard();
+            if (StockupKeys.consume(StockupKeysInfo.KeyAction.BOARD, keys)) {
+                openBoard();
+            }
+            if (StockupKeys.consume(StockupKeysInfo.KeyAction.SETTINGS, keys)) {
+                openSettings();
+            }
         }
 
         ModSession s = session(mc);
@@ -173,7 +183,8 @@ public class StockupClient implements ClientModInitializer {
                 s != null && s.bound(),
                 s == null ? "" : s.boundName(),
                 config.file() == null ? "(无)" : config.file().toString(),
-                s == null ? "还没有任务" : s.hud().progressSummary());
+                s == null ? "还没有任务" : s.hud().progressSummary(),
+                s == null ? "未配对·未连接（还没进世界）" : s.pairStatusText());
     }
 
     /** {@code /stockup bind <code>}：配对码绑定（网络在后台线程做，结果下一 tick 打到聊天栏）。 */
@@ -273,13 +284,22 @@ public class StockupClient implements ClientModInitializer {
                 LOGGER.info("[stockup] HUD 设置已更新：{} → {}", session.hudSettings().toJson(),
                         saved ? "已写回配置文件" : "写配置文件失败（仅本次运行生效）");
             });
+            // 1.2.0：快捷键绑定（配置为权威来源，设置界面改完立刻生效 + 写回）
+            session.loadKeyBindings(config.keysOrDefault());
+            StockupKeys.applyBindings(session.keyBindings());
+            session.setKeyBindingsListener(() -> {
+                config = config.withKeys(session.keyBindings());
+                boolean saved = config.save();
+                LOGGER.info("[stockup] 快捷键已更新：{} → {}（当前绑定：{}）", session.keyBindings().toJson(),
+                        saved ? "已写回配置文件" : "写配置文件失败（仅本次运行生效）", StockupKeys.describe());
+            });
         }
         return session;
     }
 
     // ------------------------------------------------------------ 界面（1.1.0）
 
-    /** Ctrl+G / {@code /stockup menu}：打开备货任务大图。 */
+    /** Ctrl+F7 / {@code /stockup menu}：打开备货任务大图。 */
     static void openBoard() {
         Minecraft mc = Minecraft.getInstance();
         ModSession s = session(mc);
@@ -291,7 +311,7 @@ public class StockupClient implements ClientModInitializer {
                 mc.setScreenAndShow(new SettingsScreen(s, parent))));
     }
 
-    /** 打开设置界面（{@code /stockup menu} 之外的入口，也可从大图里进）。 */
+    /** Ctrl+F9 / 大图里的「设置」/ ModMenu：打开模组设置。 */
     static void openSettings() {
         Minecraft mc = Minecraft.getInstance();
         ModSession s = session;
@@ -302,6 +322,11 @@ public class StockupClient implements ClientModInitializer {
         TaskBoardScreen board = new TaskBoardScreen(s, parent ->
                 mc.setScreenAndShow(new SettingsScreen(s, parent)));
         mc.setScreenAndShow(new SettingsScreen(s, board));
+    }
+
+    /** ModMenu 的配置界面入口（没进世界也能开，只是只能看）。 */
+    static Screen settingsScreenFor(Screen parent) {
+        return new SettingsScreen(session, parent);
     }
 
     // ------------------------------------------------------------ 容器识别

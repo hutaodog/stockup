@@ -56,21 +56,40 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
   `maxRows` ∈ {8,12,16}（每列行数）、`showBackground` 背景板开关、`sort` = `missingDesc` / `name`。
 * **旧配置没有 `hud` 字段 → 自动补默认值，不算损坏文件**；`hud` 里多字段/字符串数字/越界值都容错并 clamp。
 
+### 快捷键（1.2.0）
+
+```json
+"keys": { "openBoard": "ctrl+f7", "openSettings": "ctrl+f9", "toggleHud": "ctrl+f10" }
+```
+
+* 字符串格式 `[ctrl+][alt+][shift+]<键>`，键用短名（`f7`、`x`、`semicolon`）。
+* **旧配置没有 `keys` 段 → 自动补默认值，不算损坏文件**；某一行缺失/写坏只回退那一行。
+* 默认值换了 F 区是因为实测整合里 `G` / `H` 被语音聊天、耐久显示等模组占用；
+  1.0.x/1.1.0 的旧默认（`G` / `H` / `5`）会被自动迁移，**玩家手动改过的键保留不动**。
+
 ## 游戏内命令与快捷键
 
 | 命令 / 快捷键 | 作用 |
 |---|---|
-| `Ctrl+G` / `/stockup menu` | 打开/关闭「备货任务大图」 |
-| `Ctrl+H` | 隐藏/显示 HUD（等价于设置里的 HUD 显示开关，会持久化） |
+| `Ctrl+F7` / `/stockup menu` | 打开/关闭「备货任务大图」 |
+| `Ctrl+F9` | 打开「备货清单设置」（也能从大图里点「设置」、或用 ModMenu 的齿轮进） |
+| `Ctrl+F10` | 隐藏/显示 HUD（等价于设置里的 HUD 显示开关，会持久化） |
 | `/stockup status` | 连接地址（含来源）、令牌状态、UUID 与名字、上次握手、配对状态、进度摘要 |
 | `/stockup bind <配对码>` | 用网页上领的配对码绑定账号（`POST /api/v1/pair`） |
 | `/stockup url <baseUrl>` | 改网站地址并写回 `config/stockup.json`（立刻生效，会话重建） |
 | `/stockup token <令牌>` | 改桥接令牌并写回 `config/stockup.json` |
 | `/stockup` / `/stockup help` | 帮助 |
 
-两个快捷键注册在「控制 → 备货清单」里，玩家可自行改绑。vanilla 的按键绑定只存单键，
-所以「Ctrl+」由模组在运行时判定（按住 Ctrl 再按那个键才生效）。
-1.0.x 的 HUD 默认键是 `5`（会和快捷栏第 5 格冲突），启动时检测到会自动迁移成 `Ctrl+H` 并写日志。
+三个快捷键都注册在「控制 → 备货清单」里，玩家也能在**模组设置界面**里点按钮重新捕获
+（支持 Ctrl/Alt/Shift + 任意键，Esc 取消，改完立即生效并写回配置）。
+vanilla 的按键绑定只存单键，所以修饰键前缀由模组在运行时判定。
+
+**配对状态**只认最近一次 `handshake` 响应的 `bound`：`bound=true` 才显示「已配对」；
+`bound=false` 显示「未配对：网页领码后 /stockup bind <码>」；连不上 / 401 / 没握手过显示「未配对·未连接」。
+配置文件里的 `playerName` 只用于显示，**不参与配对判断**。
+
+**ModMenu（可选）**：装了 ModMenu 就能在模组列表点齿轮打开设置；没装也完全不影响，
+`fabric.mod.json` 里只在 `entrypoints.modmenu` + `suggests` 声明，没有写进 `depends`。
 
 配对结果提示：成功「配对成功：&lt;名字&gt;，之后网页的认领会同步到你的 HUD」；
 `404 / code_not_found` → 「配对码无效或已过期（网页上重新领一个）」；其它错误原样显示服务端 `error`。
@@ -104,6 +123,9 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
 
 ## 更新日志
 
+* **1.2.0** — ① 修「没绑定却显示已配对」：配对状态只认最近一次 `handshake` 的 `bound`，配置里的 `playerName` 只作展示；
+  ② 默认快捷键换成实测空闲的 F 区（`Ctrl+F7` 大图 / `Ctrl+F9` 设置 / `Ctrl+F10` HUD），旧默认自动迁移、玩家手改的保留；
+  ③ 新增 ModMenu 可选集成 + 设置界面「快捷键」区（捕获 Ctrl/Alt/Shift + 任意键、冲突提示、立即生效并写回 `keys` 段）。
 * **1.1.0** — 新增 `Ctrl+G`「备货任务大图」、`Ctrl+H` 开关 HUD、设置界面（HUD 显示/透明度/缩放/行数/背景板/排序，
   即时生效 + 持久化到 `config/stockup.json` 的 `hud` 段）、`/stockup menu`；
   修掉 1.0.x 的 HUD 快捷键 `5` 撞快捷栏第 5 格（自动迁移成 `Ctrl+H`）。
@@ -120,8 +142,8 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
 ```powershell
 $env:JAVA_HOME="C:\Program Files\Java\jdk-25"
 $env:GRADLE_USER_HOME="F:\gradle-home"; $env:TEMP="F:\tmp"; $env:TMP="F:\tmp"
-.\gradlew.bat build   # 出 build\libs\stockup-1.1.0.jar
-.\gradlew.bat test    # JUnit 5（128 例），契约用 com.sun.net.httpserver 真打桩
+.\gradlew.bat build   # 出 build\libs\stockup-1.2.0.jar
+.\gradlew.bat test    # JUnit 5（145 例），契约用 com.sun.net.httpserver 真打桩
 ```
 
 ## License
