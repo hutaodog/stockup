@@ -37,6 +37,8 @@ public final class StockupHud {
     private static final int GREEN = 0xFF66FF66;
     /** 「（网页待确认）」小字：暗黄，别抢主文案。 */
     private static final int HINT = 0xCCE8C24D;
+    /** 「（超额 N）」小字：暗绿，表示多备了货。 */
+    private static final int OVERAGE = 0xCC8FD98F;
 
     private StockupHud() {
     }
@@ -95,9 +97,15 @@ public final class StockupHud {
             g.text(font, row.line1(), textX, ry + 2, TEXT, true);
             String line2 = row.line2();
             g.text(font, line2, textX, ry + 13, TEXT_DIM, true);
-            // 1.0.2：完成行但网站还没确认 → 第二行后面跟一小段暗黄提示
+            int hintX = textX + font.width(line2) + 2;
+            // 1.0.3：备多了 → 暗绿「（超额 N）」
+            if (row.hasOverage()) {
+                g.text(font, row.overageHint(), hintX, ry + 13, OVERAGE, true);
+                hintX += font.width(row.overageHint()) + 2;
+            }
+            // 1.0.2：完成行但网站还没确认 → 暗黄「（网页待确认）」
             if (row.hasConfirmHint()) {
-                g.text(font, row.confirmHint(), textX + font.width(line2) + 2, ry + 13, HINT, true);
+                g.text(font, row.confirmHint(), hintX, ry + 13, HINT, true);
             }
 
             String right = row.right();

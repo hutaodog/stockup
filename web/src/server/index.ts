@@ -29,7 +29,7 @@ import {
   updateProjectSettings,
   upsertMember
 } from './db.js'
-import { handshake, ingest, normalizeClaimDelivered, prepare, syncMaterialAggregates, tasksFor } from './bridge.js'
+import { handshake, ingest, normalizeConfirmed, prepare, syncMaterialAggregates, tasksFor } from './bridge.js'
 import {
   consumePairCode,
   destroySession,
@@ -183,6 +183,8 @@ function claimHandler (ctx: Ctx): unknown {
 
 function materialView (m: ReturnType<typeof listMaterials>[number], claimerNames: Map<string, string[]>) {
   const remaining = Math.max(0, m.cap - m.taken)
+  const rawPercent = m.cap > 0 ? Math.round((m.delivered / m.cap) * 1000) / 10 : 0
+  const surplus = Math.max(0, m.delivered - m.cap)
   return {
     materialId: m.material_id,
     nameZh: m.name_zh,
@@ -192,16 +194,20 @@ function materialView (m: ReturnType<typeof listMaterials>[number], claimerNames
     cap: m.cap,
     taken: m.taken,
     remaining,
+    // P24：已入库是**真实数字**（允许超过备货量，不截断）
     delivered: m.delivered,
     confirmed: m.confirmed,
     boxStackItem: toBoxStackItem(m.prepared),
     box: toBoxStackItem(m.prepared).box,
     stack: toBoxStackItem(m.prepared).stack,
     item: toBoxStackItem(m.prepared).item,
-    // P20：进度一律 = 已入库 / 可认领上限（= 备货量，除非开了允许超领）。
-    // confirmed（双端确认）保留为信息字段，只在 UI 上做次要提示，不再参与完成判定。
-    percent: m.cap > 0 ? Math.round((m.delivered / m.cap) * 1000) / 10 : 0,
-    confirmedPercent: m.cap > 0 ? Math.round((m.confirmed / m.cap) * 1000) / 10 : 0,
+    // 进度条封顶 100%（不会画出 167% 的条），但 delivered / surplus 如实给
+    percent: Math.min(100, rawPercent),
+    confirmedPercent: Math.min(100, m.cap > 0 ? Math.round((m.confirmed / m.cap) * 1000) / 10 : 0),
+    /** 是否超设备货量（用户要的"我入库了 100、投影只要 60"就要能看出来） */
+    over: surplus > 0,
+    /** 超出的数量 = max(0, delivered - cap) */
+    surplus,
     claimers: claimerNames.get(m.material_id) ?? [],
     status: m.delivered >= m.cap && m.cap > 0 ? 'done' : m.taken > 0 || m.delivered > 0 ? 'active' : 'idle'
   }
@@ -472,10 +478,11 @@ function projectSummaryView (db: Db, id: number) {
   const prog = projectProgress(db, id)
   const members = listMembers(db)
   const t = prog.totals
-  // P20：整体完成 = 已入库 / 备货量（与材料行、游戏内 HUD 同一口径）
-  const percent = t.cap > 0 ? Math.round((t.delivered / t.cap) * 1000) / 10 : 0
-  const confirmedPercent = t.cap > 0 ? Math.round((t.confirmed / t.cap) * 1000) / 10 : 0
-  const dispatched = t.prepared > 0 ? Math.round((t.taken / t.prepared) * 1000) / 10 : 0
+  // 进度 = 已入库 / 备货量（P20），进度条封顶 100%（P24：delivered 是真实数字，可能超过备货量）
+  const percent = Math.min(100, t.cap > 0 ? Math.round((t.delivered / t.cap) * 1000) / 10 : 0)
+  const confirmedPercent = Math.min(100, t.cap > 0 ? Math.round((t.confirmed / t.cap) * 1000) / 10 : 0)
+  const dispatched = Math.min(100, t.prepared > 0 ? Math.round((t.taken / t.prepared) * 1000) / 10 : 0)
+  const surplus = Math.max(0, t.delivered - t.cap)
   const lastSync = new Date().toISOString()
   return {
     ok: true,
@@ -507,7 +514,8 @@ function projectSummaryView (db: Db, id: number) {
       confirmed: t.confirmed,
       kinds: t.kinds,
       percent,
-      confirmedPercent
+      confirmedPercent,
+      surplus
     },
     categories: prog.categories.map((c: any) => ({
       category: c.category,
@@ -518,8 +526,9 @@ function projectSummaryView (db: Db, id: number) {
       taken: c.taken,
       delivered: c.delivered,
       confirmed: c.confirmed,
-      percent: c.cap > 0 ? Math.round((c.delivered / c.cap) * 1000) / 10 : 0,
-      confirmedPercent: c.cap > 0 ? Math.round((c.confirmed / c.cap) * 1000) / 10 : 0
+      percent: Math.min(100, c.cap > 0 ? Math.round((c.delivered / c.cap) * 1000) / 10 : 0),
+      confirmedPercent: Math.min(100, c.cap > 0 ? Math.round((c.confirmed / c.cap) * 1000) / 10 : 0),
+      surplus: Math.max(0, c.delivered - c.cap)
     })),
     materials,
     members: { online: members.filter((m) => m.online).length, total: members.length, list: members },
@@ -740,12 +749,12 @@ export async function startServer (opts: {
     console.warn('[方块清单] 清理过期会话失败：', (err as Error).message)
   }
 
-  // 存量脏数据归一：老版本没按认领量封顶，库里可能有 delivered > amount（P21）
+  // 存量修正：只重算 confirmed，**不截断 delivered**（P24）。旧版本按 min(prepared,…) 算过 confirmed。
   try {
-    const fixed = normalizeClaimDelivered(app.db)
-    if (fixed) console.log(`[方块清单] 已归一 ${fixed} 条入库数超过认领量的历史认领记录`)
+    const fixed = normalizeConfirmed(app.db)
+    if (fixed) console.log(`[方块清单] 已修正 ${fixed} 条认领记录的 confirmed（= min(已入库, 认领量)；未改动入库量）`)
   } catch (err) {
-    console.warn('[方块清单] 归一历史认领记录失败：', (err as Error).message)
+    console.warn('[方块清单] 修正历史 confirmed 失败：', (err as Error).message)
   }
 
   const cfg = msConfigFromEnv()

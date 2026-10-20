@@ -51,6 +51,8 @@ final class StubBridgeServer implements AutoCloseable {
     /** /api/v1/pair 的可调响应。 */
     private volatile int pairStatus = 200;
     private volatile String pairBody = "{\"ok\":true,\"bound\":true,\"playerName\":\"zxdnb\"}";
+    /** /api/v1/ingest 的响应覆盖（null = 走正常增量语义）。 */
+    private volatile String ingestOverride;
 
     StubBridgeServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -94,6 +96,11 @@ final class StubBridgeServer implements AutoCloseable {
     void setPairResponse(int status, String body) {
         this.pairStatus = status;
         this.pairBody = body;
+    }
+
+    /** 覆盖 /api/v1/ingest 的响应体（测 ok=false / rejected）；传 null 恢复正常增量语义。 */
+    void setIngestOverride(String body) {
+        this.ingestOverride = body;
     }
 
     List<Req> requests() {
@@ -178,7 +185,8 @@ final class StubBridgeServer implements AutoCloseable {
             case "/api/v1/handshake" -> respond(exchange, 200, "{\"ok\":true,\"bound\":" + handshakeBound
                     + ",\"playerName\":\"" + handshakePlayerName + "\"}");
             case "/api/v1/tasks" -> respond(exchange, 200, tasksJson);
-            case "/api/v1/ingest" -> respond(exchange, 200, ingest(body));
+            case "/api/v1/ingest" -> respond(exchange, 200,
+                    ingestOverride != null ? ingestOverride : ingest(body));
             case "/api/v1/prepare" -> respond(exchange, 200, prepare(body));
             case "/api/health" -> respond(exchange, 200, "{\"ok\":true,\"version\":\"1.0.0-stub\"}");
             case "/api/v1/pair" -> respond(exchange, pairStatus, pairBody);

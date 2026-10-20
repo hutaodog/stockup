@@ -772,32 +772,34 @@ describe('P20：完成口径 = 已入库（与游戏内 HUD 一致）', () => {
     })
   }
 
-  it('① 认领 393、报 576 → delivered 封顶 393、percent=100、done=true', async () => {
+  it('① 认领 393、容器报 655 → delivered 如实记 655（不截断）、percent 封顶 100、done=true', async () => {
     const uuid = UUID(970)
     const { projectId: pid } = await freshProject(uuid)
 
-    const r = await ingest(uuid, [-101, 103, 259], 576, 1)
+    const r = await ingest(uuid, [-101, 103, 259], 655, 1)
     expect(r.status).toBe(200)
-    // accepted = 真正计入"认领完成量"的增量（封顶后 = 393），不是容器里的 576
-    expect(r.body.accepted).toEqual([{ materialId: MAT, projectId: pid, accepted: MAT_CAP, totalDelivered: MAT_CAP }])
+    // P24：入库量如实记账，不再按认领量截断
+    expect(r.body.accepted).toEqual([{ materialId: MAT, projectId: pid, accepted: 655, totalDelivered: 655 }])
 
     const m = await materialOf(pid)
-    expect(m.delivered).toBe(MAT_CAP)
-    expect(m.percent).toBe(100)
+    expect(m.delivered).toBe(655)
+    expect(m.cap).toBe(MAT_CAP)
+    expect(m.percent).toBe(100) // 进度条封顶
+    expect(m.over).toBe(true)
+    expect(m.surplus).toBe(655 - MAT_CAP)
     expect(m.status).toBe('done')
 
     const task = await taskOf(uuid)
     expect(task.done).toBe(true)
-    expect(task.delivered).toBe(MAT_CAP)
-    // P21：confirmed = MIN(delivered, amount) → 已入库即确认，两端数字一致（HUD 不会再有"网页待确认"）
+    expect(task.delivered).toBe(655) // 真实入库量
+    // P21：confirmed = MIN(delivered, amount) → 认领量封顶，用来做"双端确认"信息
     expect(task.confirmed).toBe(MAT_CAP)
-    expect(task.confirmed).toBe(task.delivered)
   })
 
   it('② 玩家没报"已备"（prepared=0）时 done 仍为 true，且 confirmed 不再恒 0', async () => {
     const uuid = UUID(971)
     const { projectId: pid } = await freshProject(uuid)
-    await ingest(uuid, [-101, 104, 259], 400, 1)
+    await ingest(uuid, [-101, 104, 259], MAT_CAP, 1)
     const task = await taskOf(uuid)
     expect(task.prepared).toBe(0) // 从没调用过 /prepare
     expect(task.done).toBe(true)
@@ -829,31 +831,33 @@ describe('P20：完成口径 = 已入库（与游戏内 HUD 一致）', () => {
     expect(task.delivered).toBe(50)
   })
 
-  it('④ 同一容器重复/超量上报不会产生 > 认领量 的 delivered（容器台账仍如实记 999）', async () => {
+  it('④ 同一容器重复上报不累加（accepted=0），继续加量则如实累加', async () => {
     const uuid = UUID(973)
     const { projectId: pid } = await freshProject(uuid)
     const pos = [-103, 103, 259]
 
-    expect((await ingest(uuid, pos, 576, 1)).body.accepted[0].totalDelivered).toBe(MAT_CAP)
-    // 同内容重投（新 clientSeq）→ 0 增量
-    expect((await ingest(uuid, pos, 576, 2)).body.accepted).toEqual([{ materialId: MAT, projectId: pid, accepted: 0, totalDelivered: MAT_CAP }])
-    // 再涨到 999 → 仍然不能超过认领量
-    expect((await ingest(uuid, pos, 999, 3)).body.accepted).toEqual([{ materialId: MAT, projectId: pid, accepted: 0, totalDelivered: MAT_CAP }])
+    expect((await ingest(uuid, pos, 655, 1)).body.accepted).toEqual([{ materialId: MAT, projectId: pid, accepted: 655, totalDelivered: 655 }])
+    // 同内容重投（新 clientSeq）→ 0 增量，不重复计数
+    expect((await ingest(uuid, pos, 655, 2)).body.accepted).toEqual([{ materialId: MAT, projectId: pid, accepted: 0, totalDelivered: 655 }])
+    // 再涨到 999 → 只加 344（容器增量），delivered 如实到 999
+    expect((await ingest(uuid, pos, 999, 3)).body.accepted).toEqual([{ materialId: MAT, projectId: pid, accepted: 344, totalDelivered: 999 }])
 
     const d = db()
     try {
-      const claim = d.prepare('SELECT delivered, amount FROM claim WHERE project_id=? AND material_id=? AND player_uuid=?').get(pid, MAT, uuid) as any
-      expect(claim.delivered).toBe(MAT_CAP)
-      expect(claim.delivered).toBeLessThanOrEqual(claim.amount)
-      // 容器台账不封顶：数据不能丢
+      const claim = d.prepare('SELECT delivered, amount, confirmed FROM claim WHERE project_id=? AND material_id=? AND player_uuid=?').get(pid, MAT, uuid) as any
+      expect(claim.delivered).toBe(999) // 真实入库量，不截断
+      expect(claim.amount).toBe(MAT_CAP)
+      expect(claim.delivered).toBeGreaterThan(claim.amount) // 允许超入库
+      expect(claim.confirmed).toBe(MAT_CAP) // confirmed 仍按 min(delivered, amount)
       const ledger = d.prepare('SELECT max_count FROM container_count WHERE player_uuid=? AND material_id=? AND cx=? AND cy=? AND cz=?').get(uuid, MAT, ...pos) as any
       expect(ledger.max_count).toBe(999)
     } finally {
       d.close()
     }
     const m = await materialOf(pid)
-    expect(m.delivered).toBe(MAT_CAP)
-    expect(m.percent).toBe(100)
+    expect(m.delivered).toBe(999)
+    expect(m.percent).toBe(100) // 封顶
+    expect(m.surplus).toBe(999 - MAT_CAP)
   })
 
   it('⑤ tasks 的 done 与网页 percent 同源（都基于 delivered）', async () => {
@@ -873,5 +877,102 @@ describe('P20：完成口径 = 已入库（与游戏内 HUD 一致）', () => {
     expect((await materialOf(p2.projectId)).percent).toBe(100)
     expect(fullTask.done).toBe(true)
     expect(fullTask.delivered).toBe(MAT_CAP)
+  })
+})
+
+/**
+ * P24（用户原话）："投影只要 60 个，我入库了 100 个，但网站和 HUD 还是显示入库了 60 个，就是按它上限来的。
+ * 如果我要入库 100 个，投影里也做显示。"
+ * → 真实入库量必须如实显示，进度条封顶 100%。
+ *
+ * 复刻方式：把项目倍率调到 0.19，让 obsidian（需求 314）的备货量正好 = ceil(314 × 0.19) = 60；
+ * 认领 60 后往箱子里放 100。
+ */
+describe('P24：投影只要 60、入库 100 → 显示 100（进度封顶 100%、带超额标记）', () => {
+  const MAT24 = 'minecraft:obsidian'
+  const CAP24 = 60
+  const NEED = 60
+  const DELIVERED = 100
+
+  let pid = 0
+  const uuid = UUID(990)
+
+  async function initProject (): Promise<number> {
+    const up = await uploadProject(srv.base, SINGLE_12GT)
+    const id = up.body.projectId
+    // 倍率 0.19 → ceil(314 × 0.19) = 60
+    const put = await jsonFetch(`${srv.base}/api/console/projects/${id}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify({ multiplier: 0.19 })
+    })
+    expect(put.status).toBe(200)
+    const mats = await jsonFetch(`${srv.base}/api/console/projects/${id}/materials`)
+    const mat = mats.body.materials.find((m: any) => m.materialId === MAT24)
+    expect(mat, `新项目里应该有 ${MAT24}`).toBeTruthy()
+    expect(mat.cap).toBe(CAP24)
+    const claim = await jsonFetch(`${srv.base}/api/v1/claims`, {
+      method: 'POST',
+      body: JSON.stringify({ projectId: id, playerUuid: uuid, playerName: 'OverDeliver', items: [{ materialId: MAT24, amount: NEED }] })
+    })
+    expect(claim.body.items[0].accepted).toBe(NEED)
+    return id
+  }
+
+  function ingestMat (count: number, clientSeq: number) {
+    return jsonFetch(`${srv.base}/api/v1/ingest`, {
+      method: 'POST',
+      token: srv.token,
+      body: JSON.stringify({
+        playerUuid: uuid,
+        dimension: 'minecraft:overworld',
+        containerPos: [-77, 64, 88],
+        containerType: 'minecraft:barrel',
+        clientSeq,
+        items: [{ materialId: MAT24, count }]
+      })
+    })
+  }
+
+  it('① 认领 60 → 入库 100：claim.delivered=100、confirmed=60、tasks {need:60, delivered:100, done:true}', async () => {
+    pid = await initProject()
+    const r = await ingestMat(DELIVERED, 1)
+    expect(r.status).toBe(200)
+    expect(r.body.accepted).toEqual([{ materialId: MAT24, projectId: pid, accepted: DELIVERED, totalDelivered: DELIVERED }])
+
+    const d = db()
+    try {
+      const row = d.prepare('SELECT amount, delivered, confirmed FROM claim WHERE project_id=? AND material_id=? AND player_uuid=?').get(pid, MAT24, uuid) as any
+      expect(row.amount).toBe(NEED)
+      expect(row.delivered).toBe(DELIVERED) // 真实入库量，没被截断
+      expect(row.confirmed).toBe(NEED) // min(delivered, amount)
+    } finally {
+      d.close()
+    }
+
+    const t = await jsonFetch(`${srv.base}/api/v1/tasks?playerUuid=${uuid}`, { token: srv.token })
+    const task = t.body.tasks.find((x: any) => x.materialId === MAT24)
+    expect(task.need).toBe(NEED)
+    expect(task.delivered).toBe(DELIVERED)
+    expect(task.confirmed).toBe(NEED)
+    expect(task.done).toBe(true)
+  })
+
+  it('② 材料行：delivered=100 / cap=60，percent 封顶 100，并带超额标记 surplus=40', async () => {
+    const mats = await jsonFetch(`${srv.base}/api/console/projects/${pid}/materials`)
+    const m = mats.body.materials.find((x: any) => x.materialId === MAT24)
+    expect(m.delivered).toBe(DELIVERED)
+    expect(m.cap).toBe(CAP24)
+    expect(m.percent).toBe(100) // 封顶，不出现 166.7
+    expect(m.over).toBe(true)
+    expect(m.surplus).toBe(DELIVERED - CAP24) // 40
+    expect(m.status).toBe('done')
+  })
+
+  it('③ 同一容器重复上报仍然不累加：第二次 accepted=0', async () => {
+    const again = await ingestMat(DELIVERED, 2)
+    expect(again.body.accepted).toEqual([{ materialId: MAT24, projectId: pid, accepted: 0, totalDelivered: DELIVERED }])
+    const mats = await jsonFetch(`${srv.base}/api/console/projects/${pid}/materials`)
+    const m = mats.body.materials.find((x: any) => x.materialId === MAT24)
+    expect(m.delivered).toBe(DELIVERED) // 没被重复计数
   })
 })

@@ -44,8 +44,12 @@ export interface MaterialView {
   stack: number
   item: number
   percent: number
-  /** 双端确认 / 上限（信息字段，不参与完成判定；P20） */
+  /** 双端确认 / 上限（信息字段，不参与完成判定；P21） */
   confirmedPercent: number
+  /** 已入库 > 备货量（P24：用户要求如实显示"我入库了 100"） */
+  over: boolean
+  /** 超出的数量 = max(0, delivered - cap) */
+  surplus: number
   claimers: string[]
   status: 'idle' | 'active' | 'done'
 }
@@ -106,6 +110,7 @@ export interface ProgressData {
     kinds: number
     percent: number
     confirmedPercent: number
+    surplus: number
   }
   categories: Array<{
     category: string
@@ -118,6 +123,7 @@ export interface ProgressData {
     confirmed: number
     percent: number
     confirmedPercent: number
+    surplus: number
   }>
   materials: MaterialView[]
   members: { online: number; total: number; list: MemberView[] }

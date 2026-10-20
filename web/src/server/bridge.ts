@@ -218,9 +218,9 @@ export function ingest (db: Db, payload: IngestPayload): IngestResult {
        ON CONFLICT(player_uuid, dimension, cx, cy, cz, material_id)
          DO UPDATE SET max_count = excluded.max_count, updated_at = excluded.updated_at`
     )
-    // P20：claim.delivered 按**认领量封顶** —— 超出部分仍如实记在容器台账（container_count.max_count），
-    // 只是不再计入"认领完成量"。这样 delivered <= amount 恒成立，网页与游戏内数字一致。
-    const addDelivered = db.prepare('UPDATE claim SET delivered = MIN(delivered + ?, amount), updated_at = ? WHERE id = ?')
+    // P24（用户明确要求）：**不按认领量截断** —— 如实记录箱子里到底有多少，delivered 允许 > amount。
+    // 进度条由展示层封顶到 100%，但数字如实显示（"投影只要 60，我入库了 100" 就该看到 100）。
+    const addDelivered = db.prepare('UPDATE claim SET delivered = delivered + ?, updated_at = ? WHERE id = ?')
     const readDelivered = db.prepare('SELECT delivered FROM claim WHERE id = ?')
 
     for (const it of items) {
@@ -249,7 +249,7 @@ export function ingest (db: Db, payload: IngestPayload): IngestResult {
         refreshConfirmed(db, claim.id)
       }
       const after = readDelivered.get(claim.id) as { delivered: number }
-      // accepted = 这次真正计入"认领完成量"的增量（封顶后可能小于容器里新增的量）
+      // accepted = 这次真正记进 delivered 的增量（= 容器里新增的量）
       accepted.push({ materialId, projectId: claimProjectId, accepted: after.delivered - before, totalDelivered: after.delivered })
     }
     for (const pid of touchedProjects) syncMaterialAggregates(db, pid)
@@ -283,19 +283,19 @@ export function lastIngestAt (db: Db, playerUuid: string): string | null {
 }
 
 /**
- * 存量数据归一（启动时跑一次，P21）：
- * 老版本没有"按认领量封顶"，库里可能有 `delivered > amount` 的脏行（现场那个 sand 就是 576/314）。
- * 这里把它们压到 amount 并按新口径重算 confirmed，再同步 material 聚合 —— 验收方不用手工改库。
+ * 启动时的存量修正（P24）：**只重算 confirmed，绝不截断 delivered**。
+ * 旧版本曾按 `min(prepared, delivered, amount)` 算 confirmed（模组不上报 prepared → 恒 0），
+ * 这里统一改成 `confirmed = MIN(delivered, amount)`，再把 material 聚合刷一遍。
+ * ⚠ 绝不能写 `delivered = MIN(delivered, amount)` —— 那会篡改"箱子里到底有多少"的真实数据。
  */
-export function normalizeClaimDelivered (db: Db): number {
-  const dirty = db.prepare('SELECT id, project_id FROM claim WHERE delivered > amount').all() as Array<{ id: number; project_id: number }>
-  if (dirty.length === 0) return 0
-  const projects = [...new Set(dirty.map((r) => r.project_id))]
+export function normalizeConfirmed (db: Db): number {
+  const pending = db.prepare('SELECT COUNT(*) AS c FROM claim WHERE confirmed != MIN(delivered, amount)').get() as { c: number }
+  if (pending.c === 0) return 0
+  const projects = db.prepare('SELECT DISTINCT project_id AS pid FROM claim').all() as Array<{ pid: number }>
   const tx = db.transaction(() => {
-    // SET 右值按更新前的行取值：confirmed 拿到的是 MIN(旧 delivered, amount) = amount
-    db.prepare('UPDATE claim SET delivered = MIN(delivered, amount), confirmed = MIN(delivered, amount) WHERE delivered > amount').run()
-    for (const pid of projects) syncMaterialAggregates(db, pid)
+    db.prepare('UPDATE claim SET confirmed = MIN(delivered, amount)').run()
+    for (const p of projects) syncMaterialAggregates(db, p.pid)
   })
   tx()
-  return dirty.length
+  return pending.c
 }

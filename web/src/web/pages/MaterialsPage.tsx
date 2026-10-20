@@ -219,6 +219,7 @@ export function MaterialsPage (props: {
                         <div className="col">
                           <span className="num small">
                             {fmt(m.delivered)} / {fmt(m.cap)}　{m.percent}%
+                            {m.surplus > 0 ? <span style={{ color: 'var(--amber)' }}>　超额 +{fmt(m.surplus)}</span> : null}
                           </span>
                           <Bar percent={m.percent} />
                         </div>
@@ -275,9 +276,14 @@ function MaterialCard (props: {
           <span className="muted">？ 未派发</span>
         )}
         <div className="spacer" />
-        <span className="num muted small" title="已入库 / 备货量（可认领上限）">
+        <span className="num muted small" title="已入库 / 备货量（可认领上限）—— 已入库是真实数量，可能超过备货量">
           已入库 {fmt(m.delivered)} / {fmt(m.cap)}
         </span>
+        {m.surplus > 0 && (
+          <span className="num small" style={{ color: 'var(--amber)' }} title="箱子里的数量超过了投影需求">
+            超额 +{fmt(m.surplus)}
+          </span>
+        )}
         <span className="num small">{m.percent}%</span>
       </div>
       {m.confirmed > 0 && (

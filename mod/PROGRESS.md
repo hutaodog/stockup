@@ -80,3 +80,20 @@
 45. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL`，产物 **`build\libs\stockup-1.0.2.jar`（126,317 B）**，jar 内 `fabric.mod.json` `"version": "1.0.2"`、`StockupClient.class` 含 `1.0.2` 不含 `1.0.1`、`HudModel.class` 里「网站已确认」已消失、「网页待确认」在，测试类 0；旧的 `stockup-1.0.1*.jar` 已删。`.\gradlew.bat test --rerun-tasks` → **tests=100 failures=0 errors=0 skipped=0**。
 46. **反向验证（1.0.2）**：把 `line2()` 改回"完成行用 confirmed"的老写法 → 复跑：**1.0.2-①②④ 与「行文案」用例共 4 条变红**，报错正是用户看到的那个现象 `expected: <已有 314 / 314> but was: <网站已确认 0 / 314>`；改回后 build+test 双双绿。
 
+---
+
+## 第五轮：入库防连点 + 撤掉显示截断 → **1.0.3**
+
+47. **问题①（真问题）**：用户 2 秒连点 11 次【开始入库】，服务端收到 **11 条 ingest**（`accepted=0`，台账幂等所以数据没重复），按钮还反复闪「完成入库」，玩家以为自己"点一次加 100"。
+    **修法（状态机全在 `core/ModSession`，MC 侧只读）**：新增 `IngestState`（IDLE/RUNNING/DONE/QUEUED/FAILED/SKIPPED）与 `IngestAcceptance`（STARTED/IGNORED_BUSY/IGNORED_UNCHANGED）。`ingest(...)` 现在返回验收结果：
+    * **在途/冷却窗内直接忽略**：`ingestBusyUntil = 点击时刻 + INGEST_MIN_BUSY_MILLIS(1500ms)`，`isIngestBusy(now) = inFlight || now < busyUntil`（即"1.5 秒或直到响应回来，取较晚者"），被忽略的点击**不扫描也不发请求**，只 `ignoredBusyCount++`；
+    * **按钮**：`buttonLabel()` 在 RUNNING 时返回「正在入库…」（新常量 `BUTTON_BUSY`），MC 侧 `onEndTick` 同步 `button.active = !s.isIngestBusy()` 把按钮置灰，`onIngestClick` 再挡一次（连点事件可能排队）；
+    * **内容未变化跳过**：`fingerprint(维度|坐标|容器类型|items)`（items 用 `toItemCounts()` 已排序，确定性）与上次**成功/入队**的指纹相同 → `IGNORED_UNCHANGED`，不发请求、本地 `store` 也不重复累加，提示「内容未变化，无需重复入库」（`MESSAGE_SKIPPED`）；**失败不更新指纹**，所以修好服务端后还能重试；
+    * **失败要有失败提示**：`ok=false` → 「入库失败：（materialId：reason）」，响应不是 JSON/解析炸了也走 FAILED（`try/catch(RuntimeException)`），按钮不变成【完成入库】，`isCompletedContainer` 仍为 false。
+48. **问题②**：1.0.2 的 clamp 是错的 —— 用户原话"投影只要 60 个，我入库了 100 个……如果我要入库 100 个，投影里也做显示"。
+    **修法**：删掉 `displayedDelivered()` 与截断逻辑，`line2()` 直接显示服务端真实 `delivered`；`overage()` = `max(0, delivered - need)`，`delivered > need` 时行尾加**暗绿**小字「（超额 N）」（`StockupHud` 用 `0xCC8FD98F`，画在「（网页待确认）」前面）；`missing` 仍是 `max(0, need - delivered)`、`done` 仍是 `delivered >= need`，排序/计数不变；`deliveredTotal()` 也改回真实值累加。
+49. **新增用例 7 个（100 → 107）`IngestGuardTest` + 改写 1 条 `HudModelTest`**：① 连点 11 次同一容器 → 打桩计数只有 **1** 条 ingest、`totalDelivered=1728`、`ignoredBusyCount=10`；② **真在途**（把 executor 换成排队实现，请求还没执行）时第二次点击被忽略、按钮显示「正在入库…」、跑完响应后变【完成入库】且 1.5 秒冷却窗没过仍忙、`clock+1500` 后解禁；③ 冷却过后同内容 → `IGNORED_UNCHANGED`、请求数不增、提示「内容未变化，无需重复入库」、`state=SKIPPED`，换内容则再发一条；③补充 换容器坐标也算变化；④ `HudModelTest` 里 1.0.2 的"576/314 → 显示 314/314"改成"显示 `已有 576 / 314` + 「（超额 262）」"，另加 60/100 → `已有 100 / 60` + 「（超额 40）」+ 缺 0 + 已完成、未超额不显示；⑤ `ok=false`（rejected.reason=unknown_material）→ 失败提示含原因、按钮仍【开始入库】、`lastOutcome.state=FAILED`、冷却后重试能成功；⑤补充 响应不是 JSON → 同样 FAILED；另加指纹确定性用例（维度/坐标/类型/内容任一变化都算变化）。
+50. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL in 11s`，产物 **`build\libs\stockup-1.0.3.jar`（131,158 B）**，jar 内 `fabric.mod.json` `"version": "1.0.3"`、`StockupClient.class` 含 `1.0.3` 不含 `1.0.2`、`ModSession.class` 含「正在入库…」「内容未变化」、`HudModel$Row.class` 含「已有 」「（超额 」「网页待确认」且**不含「网站已确认」**，测试类 0；旧 `stockup-1.0.2*.jar` 已删。`.\gradlew.bat test --rerun-tasks` → **tests=107 failures=0 errors=0 skipped=0**。
+51. **反向验证（1.0.3）**：同时把 ① `ingest()` 的 `isIngestBusy` 守卫改成 `false &&`、② `line2()` 改回 clamp → 复跑：**3 条变红** —— `①连点11次`（第 2 次点击变成 `IGNORED_UNCHANGED` 而不是 `IGNORED_BUSY`）、`②在途期间点击`（变成 `STARTED`，即真的会多发请求）、`1.0.3-④`（`expected: <已有 100 / 60> but was: <已有 60 / 60>`）；③ 仍绿（指纹去重是另一道闸，本来就没动），正好证明两道防线各自独立生效。改回后 build+test 双双绿。
+
+

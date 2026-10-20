@@ -61,7 +61,7 @@ public class StockupClient implements ClientModInitializer {
     public static final String MOD_ID = "stockup";
     /** 目标 MC 版本（任务书 §5：视频里是 26.1.2，按用户当前版本 26.2 做）。 */
     public static final String MC_VERSION = "26.2";
-    public static final String MOD_VERSION = "1.0.2";
+    public static final String MOD_VERSION = "1.0.3";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
@@ -148,8 +148,13 @@ public class StockupClient implements ClientModInitializer {
         }
 
         Button button = ingestButton;
-        if (button != null && !s.buttonLabel().equals(button.getMessage().getString())) {
-            button.setMessage(Component.literal(s.buttonLabel()));
+        if (button != null) {
+            // 1.0.3 防连点：在途/冷却期内按钮直接置灰（状态机在 core/ModSession 里）
+            button.active = !s.isIngestBusy();
+            String label = s.buttonLabel();
+            if (!label.equals(button.getMessage().getString())) {
+                button.setMessage(Component.literal(label));
+            }
         }
     }
 
@@ -341,6 +346,11 @@ public class StockupClient implements ClientModInitializer {
 
     /** 点【开始入库】：扫描容器全部格子（大箱子 54 格）→ 汇总 → 上报。 */
     private static void onIngestClick(Screen screen, ModSession s) {
+        // 1.0.3 防连点双保险：按钮已置灰，这里再挡一次（连点事件可能排队）
+        if (s.isIngestBusy()) {
+            LOGGER.info("[stockup] 入库进行中，忽略本次点击（剩余 {} ms）", s.ingestBusyRemainingMillis());
+            return;
+        }
         AbstractContainerMenu menu = null;
         if (screen instanceof MenuAccess<?> access) {
             menu = access.getMenu();
@@ -351,7 +361,11 @@ public class StockupClient implements ClientModInitializer {
         String dimension = mc.level == null ? "minecraft:overworld" : mc.level.dimension().identifier().toString();
         LOGGER.info("[stockup] 开始入库：{} @{} 扫到 {} 格（{} 个非空）", lastContainerType, lastContainerPos,
                 slots.size(), countUsed(slots));
-        s.ingest(dimension, toArray(lastContainerPos), lastContainerType, slots);
+        ModSession.IngestAcceptance acceptance =
+                s.ingest(dimension, toArray(lastContainerPos), lastContainerType, slots);
+        if (acceptance != ModSession.IngestAcceptance.STARTED) {
+            LOGGER.info("[stockup] 本次点击未上报：{}", acceptance);
+        }
     }
 
     private static int countUsed(List<ContainerScan.SlotView> slots) {

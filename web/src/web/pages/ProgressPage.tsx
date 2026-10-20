@@ -178,6 +178,7 @@ export function ProgressPage ({ data }: { data: ProgressData }): JSX.Element {
                     <td>
                       <div className="num small">
                         {fmt(m.delivered)} / {fmt(m.cap)}　{m.percent}%
+                        {m.surplus > 0 ? <span style={{ color: 'var(--amber)' }}>　超额 +{fmt(m.surplus)}</span> : null}
                       </div>
                       <div style={{ marginTop: 4 }}>
                         <Bar percent={m.percent} kind={m.status === 'done' ? '' : 'blue'} />

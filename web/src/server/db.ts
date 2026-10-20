@@ -294,8 +294,8 @@ export function projectSummary (db: Db, p: ProjectRow): ProjectSummary {
       cap: agg.cap,
       delivered: agg.delivered,
       confirmed: agg.confirmed,
-      // 进度一律以「已入库 / 备货量」为准（P20）
-      percent: agg.cap > 0 ? Math.round((agg.delivered / agg.cap) * 1000) / 10 : 0
+      // 进度一律以「已入库 / 备货量」为准（P20）；进度条封顶 100%（P24 允许超入库，数字仍如实）
+      percent: agg.cap > 0 ? Math.min(100, Math.round((agg.delivered / agg.cap) * 1000) / 10) : 0
     }
   }
 }

@@ -13,7 +13,11 @@ dist/
 # 机密：会话数据库与 bridge 共享密钥（含真实 token 与玩家数据）
 web/data/
 _verify/data-backup*/
-_verify/data-backup*/**
+_verify/data-before*/
+_verify/data-*/
+_verify/data-backup*/
+_verify/data-before*/
+_verify/data-*/**
 _verify/*.log
 
 # Mojang 版权素材：图标不进仓库，克隆后用脚本从本机 Minecraft 客户端生成

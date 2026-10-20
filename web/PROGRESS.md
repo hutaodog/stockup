@@ -41,7 +41,9 @@
 - P20 **完成口径 = 已入库**：`tasks.done` 改成 `delivered >= amount`；材料行 / 分类 / 卡片 / 抽屉的进度一律 `已入库 / 可认领上限(cap)`（`percent`），新增 `confirmedPercent` 作信息字段，**`confirmed` 不再参与任何完成判定**。原因：游戏内 HUD 用 `delivered >= need`，网页却用 `confirmed/prepared`，玩家没报"已备"时两边结论相反（HUD 打勾、网页 0%）。
 - P21 **`confirmed = MIN(delivered, amount)`**（已入库即确认）。原式 `MIN(prepared, delivered, amount)` 依赖模组上报 `prepared`，但模组**从不上报**（只发 handshake/ingest/tasks）→ `confirmed` 恒 0 → HUD 每条完成任务都挂"网页待确认"的噪音。`prepared`（已备）退化为纯信息字段，仍可上报/展示。
 - P22 **`claim.delivered` 按认领量封顶**：`delivered = MIN(delivered + 增量, amount)`；容器里多出来的部分**不丢**，仍如实记在 `container_count.max_count` 台账，只是不计入认领完成量。于是 `delivered <= amount` 恒成立、两端数字一致。
-- P23 **存量脏数据启动即归一**：`startServer` 里跑 `UPDATE claim SET delivered = MIN(delivered, amount), confirmed = MIN(delivered, amount) WHERE delivered > amount` + 对涉及项目 `syncMaterialAggregates`（导出 `normalizeClaimDelivered`，启动日志打印修了几条）。验收方不用手工改库。
+- P23 **存量脏数据启动即归一**：`startServer` 跑 `UPDATE claim SET delivered = MIN(delivered, amount), …`（导出 `normalizeClaimDelivered`）。
+- P24 **（覆盖 P22、修正 P23）已入库如实显示、不截断**：用户原话"投影只要 60 个，我入库了 100 个，但网站和 HUD 还是显示入库了 60 个，就是按它上限来的。如果我要入库 100 个，投影里也做显示。" → `claim.delivered = delivered + 增量`（**允许 > amount**）；**进度百分比封顶 100%**（`percent = min(100, delivered/cap*100)`）但**数字如实**；视图新增 `over` / `surplus`（前端显示「超额 +N」）。`confirmed = MIN(delivered, amount)` 不变、`done = delivered >= amount` 不变。
+- P25 **启动只重算 confirmed，绝不动 delivered**：`normalizeClaimDelivered` 删除，换 `normalizeConfirmed`（`UPDATE claim SET confirmed = MIN(delivered, amount)` + 聚合刷新）。上一版的 `delivered = MIN(delivered, amount)` 属于主动篡改真实数据，已去掉。
 
 ## 执行日志（每完成一步追一行）
 - [E1] 环境实测：`node -v` = v22.21.0（`F:\New Folder\node.exe`）、`npm -v` = 10.9.4、registry 已是 `https://registry.npmmirror.com/`。C 盘 0.16GB 的对策已落到每条命令：`npm_config_cache=F:\npm-cache`、`TEMP=TMP=F:\tmp`。
@@ -99,6 +101,14 @@
 - [E34] 存量归一（P23）：启动日志会打印 `已归一 N 条入库数超过认领量的历史认领记录`；`tests/normalize.test.ts` 用**同一 data 目录重启两次**真验：造脏数据 655/393 → 重启后 `claim.delivered=393`、`confirmed=393`、`material` 聚合同步、接口 `percent=100 / status=done / confirmedPercent=100`。
 - [E35] 测试 **112 → 119 例 / 7 文件全绿（skipped 0）**；新增 P20 五条（认领 393 报 576 → delivered 封顶 393 / percent 100 / done true / confirmed=393；prepared=0 时 done 仍 true 且 confirmed 不再恒 0；50/393 → percent 12.7、done false；同容器重复与超量上报不再增长且台账记 999；tasks.done 与 percent 同源）＋ 归一 2 条。`npx tsc --noEmit` 0 error、`npm run build` 通过。
 - [E36] 顺手修了测试脚手架的偶发 flake：`startTestServer` 原来用 `/服务已启动 (http:\/\/127\.0\.0\.1:\d+)/` 抓端口，**stdout 分块**时可能抓到半截端口号（`bad port` 直接 fetch 失败）—— 现在要求整行匹配（URL 后面紧跟「（监听 …）」）。连跑两次 `npm test` 均 119/119，确认稳定。
+
+## 口径回摆：已入库如实显示，不按认领量截断（用户明确要求）
+
+- [E37] **用户原话**："投影只要 60 个，我入库了 100 个，但网站和 HUD 还是显示入库了 60 个，就是按它上限来的。如果我要入库 100 个，投影里也做显示。" → P22 的"按认领量封顶"是错的，按 P24 回退：`delivered` 如实累加（允许 > amount），**百分比封顶 100%**，新增 `over` / `surplus`。
+- [E38] 同步改动：`normalizeClaimDelivered`（会写 `delivered = MIN(...)`）**删除**，换成 `normalizeConfirmed` —— 启动只跑 `UPDATE claim SET confirmed = MIN(delivered, amount)` + 聚合刷新，**永不改 delivered**。前端材料卡片 / 列表行 / 进度表 / 抽屉都显示「已入库 X / cap」，`surplus > 0` 时加一条琥珀色「超额 +N」；进度条用封顶后的 `percent`。
+- [E39] 测试：P20 五条按新口径重写（655 如实入库 / surplus=262 / 重复上报 accepted=0 / 继续加量如实累加），另加 `describe('P24：投影只要 60、入库 100 → 显示 100…')` 三条 —— 用 `PUT settings {multiplier: 0.19}` 把 obsidian（需求 314）的备货量精确调成 **60**，认领 60 后入库 100：`claim {amount:60, delivered:100, confirmed:60}`、`tasks {need:60, delivered:100, done:true}`、材料行 `percent=100 / over=true / surplus=40`、重复上报 `accepted=0`。`tests/normalize.test.ts` 改为断言**不截断**：脏数据 655/393 → 重启后 `delivered` 仍 655、`confirmed` 变 393、聚合 `delivered=655/confirmed=393`、接口 `percent=100 / surplus=262 / done`。
+- [E40] `npm test` **119 → 122 全绿（7 文件，skipped 0）**；`tsc` 0 error；`npm run build` 通过。实跑 `scripts/verify-completion.mjs`（真打 8787）：`seed` **8/8**（入库 655 如实记账、`tasks {need:393, delivered:655, confirmed:393, done:true}`、`percent 100 / surplus 262`、台账与 claim 都是 655）；`dirty` 1/1（confirmed 改 0、delivered 保留 655）；重启后 `check` **5/5**（**delivered 没被截断仍 655**、confirmed 修正 393、聚合同步、接口 100%/done/surplus 262、tasks 一致）。
+
 
 
 

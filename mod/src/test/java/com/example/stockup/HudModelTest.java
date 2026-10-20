@@ -116,17 +116,36 @@ class HudModelTest {
     }
 
     @Test
-    @DisplayName("1.0.2-③ delivered > need（历史数据未封顶）→ 显示 clamp 后的值，不出现 576/314")
-    void deliveredAboveNeedIsClamped() {
+    @DisplayName("1.0.3-④ delivered > need → 显示真实值与「（超额 N）」，不再按认领量截断")
+    void deliveredAboveNeedShowsRealValueAndOverage() {
+        // 用户原话："投影只要 60 个，我入库了 100 个……如果我要入库 100 个，投影里也做显示"
+        HudModel hundred = HudModel.build(List.of(task("minecraft:sand", "沙子", 60, 100, 0, false)));
+        HudModel.Row row100 = row(hundred, "minecraft:sand");
+        assertEquals("已有 100 / 60", row100.line2(), "必须显示真实入库量 100，不是截断后的 60");
+        assertEquals(0L, row100.missing(), "缺 = max(0, need - delivered) = 0");
+        assertTrue(row100.done(), "100 >= 60 → 已完成");
+        assertEquals("✓ 已完成", row100.right());
+        assertEquals(40L, row100.overage());
+        assertEquals("（超额 40）", row100.overageHint());
+        assertTrue(row100.hints().contains("（超额 40）"));
+
+        // 576 / 314 同理：显示 576，超额 262（1.0.2 的 clamp 已撤掉）
         HudModel m = HudModel.build(List.of(task("minecraft:sand", "沙子", 314, 576, 0, true)));
         HudModel.Row sand = row(m, "minecraft:sand");
-
-        assertEquals(576L, sand.delivered(), "原始值保留在模型里（不篡改服务端数据）");
-        assertEquals(314L, sand.displayedDelivered(), "显示时按 need 截断");
-        assertEquals("已有 314 / 314", sand.line2());
-        assertFalse(sand.line2().contains("576"));
+        assertEquals(576L, sand.delivered());
+        assertEquals("已有 576 / 314", sand.line2());
+        assertTrue(sand.line2().contains("576"), "不许再把 576 藏起来");
+        assertEquals(262L, sand.overage());
+        assertEquals("（超额 262）", sand.overageHint());
         assertEquals(0L, sand.missing());
         assertTrue(sand.done());
+
+        // 没超额时不显示
+        HudModel.Row exact = row(HudModel.build(List.of(task("minecraft:ice", "冰", 82, 82, 82, true))),
+                "minecraft:ice");
+        assertFalse(exact.hasOverage());
+        assertEquals("", exact.overageHint());
+        assertEquals("已有 82 / 82", exact.line2());
     }
 
     @Test

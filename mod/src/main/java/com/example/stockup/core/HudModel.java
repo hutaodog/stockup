@@ -36,22 +36,26 @@ public final class HudModel {
         }
 
         /**
-         * 显示用入库量：服务端封顶前的历史数据可能 {@code delivered > need}（如 576/314），
-         * 显示时按 need 截断，别把玩家吓一跳。
-         */
-        public long displayedDelivered() {
-            return need >= 0L && delivered > need ? need : delivered;
-        }
-
-        /**
-         * 第二行：**完成与否都统一显示「已有 x / y」**（1.0.2 口径）。
-         *
-         * <p>以前完成行显示 {@code 网站已确认 confirmed / need}，但 confirmed 是服务端"双端一致"概念
-         * （≈ min(已备, 已入库, 认领量)），玩家没报"已备"时恒为 0 → 出现「网站已确认 0 / 314 + ✓ 已完成」
-         * 这种让人以为"入库量是 0"的怪行。现在只显示玩家真正关心的入库量。
+         * 第二行：**完成与否都统一显示「已有 x / y」**，x 就是服务端给的真实 {@code delivered}
+         * （1.0.3 撤掉了 1.0.2 的 clamp：玩家要多备，多备的货必须看得见）。
          */
         public String line2() {
-            return "已有 " + displayedDelivered() + " / " + need;
+            return "已有 " + delivered + " / " + need;
+        }
+
+        /** 备多了多少（{@code delivered - need}，下限 0）；1.0.3 起行尾提示「（超额 N）」。 */
+        public long overage() {
+            long over = delivered - need;
+            return over > 0L ? over : 0L;
+        }
+
+        public boolean hasOverage() {
+            return overage() > 0L;
+        }
+
+        /** 「（超额 N）」小字；没超额时为空串。 */
+        public String overageHint() {
+            return hasOverage() ? "（超额 " + overage() + "）" : "";
         }
 
         /** 完成行且 {@code confirmed < need} → 行尾加「（网页待确认）」小字。 */
@@ -62,6 +66,23 @@ public final class HudModel {
         /** 小字提示文本；不需要提示时为空串。 */
         public String confirmHint() {
             return hasConfirmHint() ? HINT_PENDING_CONFIRM : "";
+        }
+
+        /** 所有行尾小字拼起来（超额在前、待确认在后），用空格分隔。 */
+        public String hints() {
+            StringBuilder sb = new StringBuilder();
+            String over = overageHint();
+            if (!over.isEmpty()) {
+                sb.append(over);
+            }
+            String pending = confirmHint();
+            if (!pending.isEmpty()) {
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                sb.append(pending);
+            }
+            return sb.toString();
         }
 
         /** 右侧：未完成 {@code 缺 z}；已完成 {@code ✓ 已完成}。 */
@@ -149,11 +170,11 @@ public final class HudModel {
         return total > 0 && completed == total;
     }
 
-    /** 全部任务「已有」合计（显示口径，已按 need 截断）。 */
+    /** 全部任务「已有」合计（真实 delivered 之和，不截断）。 */
     public long deliveredTotal() {
         long sum = 0L;
         for (Row row : rows) {
-            sum += row.displayedDelivered();
+            sum += row.delivered();
         }
         return sum;
     }

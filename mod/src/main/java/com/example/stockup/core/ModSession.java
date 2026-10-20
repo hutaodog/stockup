@@ -2,6 +2,7 @@ package com.example.stockup.core;
 
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -19,6 +20,14 @@ public final class ModSession {
     public static final String MESSAGE_OK = "完成入库OK";
     public static final String MESSAGE_QUEUED = "入库已入队，恢复后自动补发";
     public static final String MESSAGE_REJECTED = "入库被服务端拒绝";
+    /** 1.0.3：入库进行中的按钮文案。 */
+    public static final String BUTTON_BUSY = "正在入库…";
+    /** 1.0.3：同容器同内容时的提示。 */
+    public static final String MESSAGE_SKIPPED = "内容未变化，无需重复入库";
+    /** 1.0.3：失败提示前缀（后面接原因）。 */
+    public static final String MESSAGE_FAILED = "入库失败：";
+    /** 1.0.3：按钮点击后的最小冷却窗，防连点。 */
+    public static final long INGEST_MIN_BUSY_MILLIS = 1500L;
 
     /** 时间源，测试可注入。 */
     public interface Clock {
@@ -26,7 +35,8 @@ public final class ModSession {
     }
 
     /** 一次入库的结果快照（界面提示 + 测试断言用）。 */
-    public record IngestOutcome(boolean sent, boolean queued, String containerType, int itemKinds, long totalItems) {
+    public record IngestOutcome(IngestState state, boolean sent, boolean queued, String containerType,
+                                int itemKinds, long totalItems, String message) {
     }
 
     private final BridgeClient client;
@@ -52,6 +62,14 @@ public final class ModSession {
     private volatile IngestOutcome lastOutcome;
     private volatile int[] lastIngestPos;
     private volatile String lastPairError = "";
+
+    /** 1.0.3 入库防连点状态。 */
+    private final AtomicBoolean ingestInFlight = new AtomicBoolean();
+    private volatile IngestState ingestState = IngestState.IDLE;
+    private volatile long ingestBusyUntil;
+    private volatile String ingestFingerprint = "";
+    private final AtomicLong ignoredBusyCount = new AtomicLong();
+    private final AtomicLong ignoredUnchangedCount = new AtomicLong();
 
     /** Bug 2 的兜底状态：连续失败计数 / 累计失败 / 被限流抑制的条数 / 最后一次错误。 */
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
@@ -213,47 +231,195 @@ public final class ModSession {
 
     // ---------------------------------------------------------------- 入库
 
+    /** 入库交互状态（1.0.3 防连点；MC 侧只读这个状态渲染按钮/提示）。 */
+    public enum IngestState {
+        /** 没在入库，按钮可点。 */
+        IDLE,
+        /** 请求在途，按钮显示「正在入库…」且不可点。 */
+        RUNNING,
+        /** 上报成功。 */
+        DONE,
+        /** 断线进队列，等待补发。 */
+        QUEUED,
+        /** 上报失败（服务端 ok=false 或响应解析不了/异常）。 */
+        FAILED,
+        /** 扫描结果与上次已上报的完全相同，跳过上报。 */
+        SKIPPED
+    }
+
+    /** 本次点击的结果（用于测试与日志）。 */
+    public enum IngestAcceptance {
+        /** 真的开始上报了。 */
+        STARTED,
+        /** 在途/冷却期内，点击被忽略（不发请求）。 */
+        IGNORED_BUSY,
+        /** 同容器同内容，已上报过，跳过（不发请求）。 */
+        IGNORED_UNCHANGED
+    }
+
     /**
      * 一键入库：扫描容器当前全部内容 → POST /api/v1/ingest。
+     *
+     * <p><b>1.0.3 防连点</b>（用户 2 秒连点 11 次 → 11 条 ingest 的真实现场）：
+     * <ul>
+     *   <li>在途期间（以及点击后 {@value #INGEST_MIN_BUSY_MILLIS} ms 的最小冷却窗内）一律忽略，
+     *       不发请求，按钮显示「正在入库…」；</li>
+     *   <li>扫描结果与上次**成功上报/入队**的内容完全相同（同维度、同坐标、同类型、同 items）→
+     *       直接跳过并提示「内容未变化，无需重复入库」；</li>
+     *   <li>失败不更新指纹，所以修好服务端后还能再点一次重试。</li>
+     * </ul>
      *
      * @param dimension     维度 id，如 {@code minecraft:overworld}
      * @param containerPos  [x,y,z]；大箱子传坐标较小的一半
      * @param containerType 完整方块 id，如 {@code minecraft:barrel}
      * @param slots         容器全部格子（大箱子 54 格）
+     * @return 本次点击是"真发"还是被忽略
      */
-    public void ingest(String dimension, int[] containerPos, String containerType,
-                       List<ContainerScan.SlotView> slots) {
+    public IngestAcceptance ingest(String dimension, int[] containerPos, String containerType,
+                                   List<ContainerScan.SlotView> slots) {
+        long now = clock.nowMillis();
+        if (isIngestBusy(now)) {
+            ignoredBusyCount.incrementAndGet();
+            return IngestAcceptance.IGNORED_BUSY;
+        }
+
         ContainerScan.Result result = ContainerScan.scan(slots);
+        String fingerprint = fingerprint(dimension, containerPos, containerType, result);
+        if (fingerprint.equals(ingestFingerprint)) {
+            // 同容器同内容：本地记账也不重复累加（否则检索面板的"已扫容量"会虚高）
+            ingestState = IngestState.SKIPPED;
+            message = MESSAGE_SKIPPED;
+            ignoredUnchangedCount.incrementAndGet();
+            return IngestAcceptance.IGNORED_UNCHANGED;
+        }
+
         store.addScan(result);
         Contract.IngestReq req = new Contract.IngestReq(playerUuid, dimension, containerPos, containerType,
                 clientSeq.incrementAndGet(), result.toItemCounts());
-        executor.execute(() -> doIngest(req));
+        ingestState = IngestState.RUNNING;
+        ingestInFlight.set(true);
+        ingestBusyUntil = now + INGEST_MIN_BUSY_MILLIS;
+        try {
+            executor.execute(() -> doIngest(req, fingerprint));
+        } catch (RuntimeException rejected) {
+            ingestInFlight.set(false);
+            ingestState = IngestState.FAILED;
+            message = MESSAGE_FAILED + rejected.getMessage();
+            onRoundFailure("提交入库任务", rejected);
+        }
+        return IngestAcceptance.STARTED;
     }
 
-    private void doIngest(Contract.IngestReq req) {
-        BridgeOutbox.Delivery d = outbox.submit(
-                BridgeClient.OutboundCall.post(Contract.PATH_INGEST, req.toJson(), "ingest"));
+    private void doIngest(Contract.IngestReq req, String fingerprint) {
         int kinds = req.items().size();
         long total = 0L;
         for (Contract.ItemCount it : req.items()) {
             total += it.count();
         }
-        if (!d.sent()) {
-            message = MESSAGE_QUEUED;
-            lastOutcome = new IngestOutcome(false, true, req.containerType(), kinds, total);
-            return;
+        try {
+            BridgeOutbox.Delivery d = outbox.submit(
+                    BridgeClient.OutboundCall.post(Contract.PATH_INGEST, req.toJson(), "ingest"));
+            if (!d.sent()) {
+                // 已交给内存队列，指纹照记：避免误点把同一批内容排第二次
+                ingestFingerprint = fingerprint;
+                ingestState = IngestState.QUEUED;
+                message = MESSAGE_QUEUED;
+                lastOutcome = new IngestOutcome(IngestState.QUEUED, false, true, req.containerType(), kinds, total,
+                        MESSAGE_QUEUED);
+                return;
+            }
+            Contract.IngestResp resp = Contract.IngestResp.fromJson(Json.parseObject(d.body()));
+            lastIngest = resp;
+            if (resp.ok()) {
+                ingestFingerprint = fingerprint;
+                buttonLabel = BUTTON_DONE;
+                lastIngestPos = req.containerPos();
+                ingestState = IngestState.DONE;
+                message = MESSAGE_OK;
+                lastOutcome = new IngestOutcome(IngestState.DONE, true, false, req.containerType(), kinds, total,
+                        MESSAGE_OK);
+            } else {
+                String reason = firstRejectReason(resp);
+                ingestState = IngestState.FAILED;
+                message = MESSAGE_FAILED + reason;
+                lastOutcome = new IngestOutcome(IngestState.FAILED, false, false, req.containerType(), kinds, total,
+                        message);
+            }
+        } catch (RuntimeException e) {
+            // 响应坏了/解析不了也要给出失败提示，不能静默
+            ingestState = IngestState.FAILED;
+            message = MESSAGE_FAILED + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            lastOutcome = new IngestOutcome(IngestState.FAILED, false, false, req.containerType(), kinds, total,
+                    message);
+        } finally {
+            ingestInFlight.set(false);
+            long now = clock.nowMillis();
+            ingestBusyUntil = Math.max(ingestBusyUntil, now);
         }
-        Contract.IngestResp resp = Contract.IngestResp.fromJson(Json.parseObject(d.body()));
-        lastIngest = resp;
-        if (resp.ok()) {
-            buttonLabel = BUTTON_DONE;
-            message = MESSAGE_OK;
-            lastIngestPos = req.containerPos();
-            lastOutcome = new IngestOutcome(true, false, req.containerType(), kinds, total);
-        } else {
-            message = MESSAGE_REJECTED;
-            lastOutcome = new IngestOutcome(false, false, req.containerType(), kinds, total);
+    }
+
+    /** 服务端 rejected[0].reason，没有就给通用文案。 */
+    private static String firstRejectReason(Contract.IngestResp resp) {
+        if (resp != null && resp.rejected() != null && !resp.rejected().isEmpty()) {
+            String reason = resp.rejected().get(0).reason();
+            if (reason != null && !reason.isBlank()) {
+                return "服务端拒绝（" + resp.rejected().get(0).materialId() + "：" + reason + "）";
+            }
         }
+        return "服务端返回 ok=false";
+    }
+
+    /**
+     * 内容指纹：维度 | 坐标 | 容器类型 | items（按 materialId 排序，保证确定性）。
+     * 相同指纹 = 同容器同内容，重复上报没有意义。
+     */
+    public static String fingerprint(String dimension, int[] containerPos, String containerType,
+                                     ContainerScan.Result result) {
+        StringBuilder sb = new StringBuilder(64);
+        sb.append(dimension == null ? "" : dimension).append('|');
+        if (containerPos != null && containerPos.length == 3) {
+            sb.append(containerPos[0]).append(',').append(containerPos[1]).append(',').append(containerPos[2]);
+        }
+        sb.append('|').append(containerType == null ? "" : containerType).append('|');
+        for (Contract.ItemCount it : result.toItemCounts()) {
+            sb.append(it.materialId()).append('=').append(it.count()).append(';');
+        }
+        return sb.toString();
+    }
+
+    /** 现在是不是"入库中"（在途，或点击后的最小冷却窗还没过）。 */
+    public boolean isIngestBusy() {
+        return isIngestBusy(clock.nowMillis());
+    }
+
+    public boolean isIngestBusy(long nowMillis) {
+        return ingestInFlight.get() || nowMillis < ingestBusyUntil;
+    }
+
+    /** 当前入库状态。 */
+    public IngestState ingestState() {
+        return ingestState;
+    }
+
+    /** 上次成功（或入队）上报的内容指纹；没上报过返回空串。 */
+    public String ingestFingerprint() {
+        return ingestFingerprint == null ? "" : ingestFingerprint;
+    }
+
+    /** 因"在途/冷却"被忽略的点击次数。 */
+    public long ignoredBusyCount() {
+        return ignoredBusyCount.get();
+    }
+
+    /** 因"内容未变化"被跳过的点击次数。 */
+    public long ignoredUnchangedCount() {
+        return ignoredUnchangedCount.get();
+    }
+
+    /** 入库冷却窗还没走完的剩余毫秒（给界面显示倒计时用）。 */
+    public long ingestBusyRemainingMillis() {
+        long remaining = ingestBusyUntil - clock.nowMillis();
+        return remaining > 0L ? remaining : 0L;
     }
 
     /** POST /api/v1/prepare。 */
@@ -345,8 +511,14 @@ public final class ModSession {
         return store;
     }
 
-    /** 入库按钮文案：默认【开始入库】，成功入库后变【完成入库】。 */
+    /**
+     * 入库按钮文案：默认【开始入库】；请求在途时【正在入库…】（1.0.3，按钮同时被禁用）；
+     * 成功入库后【完成入库】。
+     */
     public String buttonLabel() {
+        if (ingestState == IngestState.RUNNING) {
+            return BUTTON_BUSY;
+        }
         return buttonLabel;
     }
 

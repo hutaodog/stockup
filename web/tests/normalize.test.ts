@@ -1,10 +1,12 @@
 /**
- * P21 存量数据归一：老版本没按认领量封顶，库里可能有 `delivered > amount` 的脏行
- * （现场那条 sand：delivered=576 / amount=314）。服务重启时应在**启动阶段**把它压回 amount，
- * 并同步 material 聚合 —— 验收方不用手工改库。
+ * P24 存量修正：服务启动时**只重算 confirmed，绝不截断 delivered**。
  *
- * 做法：起服务 A 造一条正常认领 → 停掉 → 直接往库里写脏数据（模拟老库）→ 用**同一个 data 目录**
- * 再起服务 B → 启动归一必须生效。全程真 HTTP + 真 SQLite，没有任何 mock。
+ * 老版本按 `min(prepared, delivered, amount)` 算 confirmed（模组不上报 prepared → 恒 0）。
+ * 上一版还犯过一次错：启动时 `UPDATE claim SET delivered = MIN(delivered, amount)`，
+ * 那会把"箱子里到底有多少"抹掉 —— 用户明确要求如实显示，所以这里必须验"不截断"。
+ *
+ * 做法：起服务 A 造一条正常认领 → 停掉 → 直接往库里写脏数据（模拟老库）→ 用同一个 data 目录
+ * 再起服务 B → 启动修正必须只动 confirmed。全程真 HTTP + 真 SQLite，没有任何 mock。
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
@@ -31,8 +33,8 @@ afterAll(async () => {
   }
 })
 
-describe('启动时归一 delivered > amount 的历史脏数据', () => {
-  it('重启后 claim.delivered 被压到 amount，confirmed 同步，material 聚合一致', async () => {
+describe('启动修正：只重算 confirmed，不截断 delivered', () => {
+  it('重启后 delivered 保留真实值（不被压到 amount），confirmed 变成 min(delivered, amount)', async () => {
     // ——— 1) 用这个 data 目录起服务，造一条正常认领 ———
     const srvA = await startTestServer({}, { dataDir: DATA_DIR })
     const up = await uploadProject(srvA.base, SINGLE_12GT)
@@ -46,44 +48,43 @@ describe('启动时归一 delivered > amount 的历史脏数据', () => {
     })
     expect(claim.body.items[0].accepted).toBe(CAP)
 
-    // ——— 2) 停服务，直接把库改成"老版本留下的脏数据" ———
+    // ——— 2) 停服务，把库改成"老版本留下的数据"：delivered 超过认领量、confirmed 还是老口径的 0 ———
     await srvA.stop()
     const dbPath = join(DATA_DIR, 'checklist.db')
     const dirty = new Database(dbPath)
     try {
-      // 现场那条：容器里 576 个，认领量 314 —— 老版本会把 576 全记进 delivered
       dirty.prepare('UPDATE claim SET delivered = ?, confirmed = 0 WHERE project_id = ? AND material_id = ? AND player_uuid = ?').run(CAP + 262, pid, MAT, uuid)
       dirty.prepare('UPDATE material SET delivered = ?, confirmed = 0 WHERE project_id = ? AND material_id = ?').run(CAP + 262, pid, MAT)
-      const before = dirty.prepare('SELECT delivered, amount FROM claim WHERE project_id=? AND material_id=?' ).get(pid, MAT) as any
+      const before = dirty.prepare('SELECT delivered, amount, confirmed FROM claim WHERE project_id=? AND material_id=?').get(pid, MAT) as any
       expect(before.delivered).toBe(CAP + 262)
-      expect(before.delivered).toBeGreaterThan(before.amount)
+      expect(before.confirmed).toBe(0)
     } finally {
       dirty.close()
     }
 
-    // ——— 3) 用同一个 data 目录再起一次 → 启动阶段归一 ———
+    // ——— 3) 用同一个 data 目录再起一次 → 启动修正 ———
     first = await startTestServer({}, { dataDir: DATA_DIR })
-    expect(first.stdout()).toContain('已归一 1 条入库数超过认领量的历史认领记录')
+    expect(first.stdout()).toContain('已修正 1 条认领记录的 confirmed')
 
     const db = new Database(dbPath, { readonly: true })
     try {
       const row = db.prepare('SELECT delivered, confirmed, amount FROM claim WHERE project_id=? AND material_id=? AND player_uuid=?').get(pid, MAT, uuid) as any
-      expect(row.delivered).toBe(CAP)
-      expect(row.delivered).toBe(row.amount)
-      expect(row.confirmed).toBe(CAP)
+      // P24 核心断言：真实入库量必须原样保留
+      expect(row.delivered).toBe(CAP + 262)
+      expect(row.delivered).toBeGreaterThan(row.amount)
+      expect(row.confirmed).toBe(CAP) // = min(delivered, amount)
 
       const mat = db.prepare('SELECT delivered, confirmed, cap FROM material WHERE project_id=? AND material_id=?').get(pid, MAT) as any
-      expect(mat.delivered).toBe(CAP) // 聚合也同步了
+      expect(mat.delivered).toBe(CAP + 262) // 聚合也是真实值
       expect(mat.confirmed).toBe(CAP)
-      expect(mat.delivered).toBeLessThanOrEqual(mat.cap)
     } finally {
       db.close()
     }
   }, 90_000)
 
-  it('归一后接口口径正确：delivered=confirmed=amount，percent=100，done=true', async () => {
+  it('修正后接口口径：已入库 655 / 备货量 393、percent 封顶 100、surplus=262、done=true', async () => {
     const srv = first!
-    // /api/console/* 要登录会话：走一次配对码（顺带验证重启后配对链路仍可用）
+    // /api/console/* 要登录会话：走一次配对码
     const login = await loginViaPairCode(srv.base, srv.token, UUID(981), 'Normalizer')
     expect(login.status).toBe(200)
 
@@ -91,11 +92,12 @@ describe('启动时归一 delivered > amount 的历史脏数据', () => {
     const mats = await jsonFetch(`${srv.base}/api/console/projects/${pid}/materials`)
     expect(mats.status).toBe(200)
     const m = mats.body.materials.find((x: any) => x.materialId === MAT)
-    expect(m.delivered).toBe(CAP)
-    expect(m.confirmed).toBe(CAP)
+    expect(m.delivered).toBe(CAP + 262)
+    expect(m.cap).toBe(CAP)
     expect(m.percent).toBe(100)
+    expect(m.over).toBe(true)
+    expect(m.surplus).toBe(262)
     expect(m.status).toBe('done')
-    // 视图里也有 confirmedPercent（新增字段，不删既有字段）
-    expect(m.confirmedPercent).toBe(100)
+    expect(m.confirmed).toBe(CAP)
   }, 60_000)
 })

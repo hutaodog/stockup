@@ -104,7 +104,9 @@ export function ClaimDrawer (props: {
             {myClaims.length === 0 && <div className="muted small">还没有认领任何材料。</div>}
             {myClaims.map((c) => {
               // P20：完成度 = 已入库 / 认领量（与游戏内 HUD 的 done 判定同一口径）
-              const percent = c.amount > 0 ? Math.round((c.delivered / c.amount) * 1000) / 10 : 0
+              // P24：进度条封顶 100%，但已入库是真实数字（可能超过认领量）
+              const percent = c.amount > 0 ? Math.min(100, Math.round((c.delivered / c.amount) * 1000) / 10) : 0
+              const surplus = Math.max(0, c.delivered - c.amount)
               return (
                 <div className="task-row" key={`${c.material_id}-${c.id}`}>
                   <div className="r1">
@@ -117,6 +119,7 @@ export function ClaimDrawer (props: {
                     <span className="spacer" />
                     <span className="muted small num">
                       已入库 {fmt(c.delivered)} / {fmt(c.amount)}
+                      {surplus > 0 ? <span style={{ color: 'var(--amber)' }}>（超额 +{fmt(surplus)}）</span> : null}
                       {c.confirmed > 0 ? `　网页已确认 ${fmt(c.confirmed)}` : ''}
                     </span>
                   </div>
