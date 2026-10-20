@@ -97,16 +97,16 @@ class StockupCommandTest {
     }
 
     @Test
-    @DisplayName("status 文本覆盖 baseUrl/token/UUID/名字/上次握手/配对状态")
+    @DisplayName("status 文本覆盖 baseUrl/token/UUID/名字/上次握手/配对状态/进度")
     void statusLinesCoverEverything() {
         StockupCommand.StatusView view = new StockupCommand.StatusView(
                 "http://mc.example.com:8787", "配置文件", true, "配置文件",
                 "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "zxdnb", "已连接", true, "zxdnb",
-                "F:\\gd\\config\\stockup.json");
+                "F:\\gd\\config\\stockup.json", "3 完成 / 24 总，已入库 812，其中 2 条待网页确认（已确认 512）");
 
         List<String> lines = StockupCommand.statusLines(view);
 
-        assertEquals(5, lines.size());
+        assertEquals(6, lines.size(), "1.0.2 多了一行进度（在这里保留 confirmed 信息）");
         String all = String.join("\n", lines);
         assertTrue(all.contains("http://mc.example.com:8787"), all);
         assertTrue(all.contains("配置文件"), all);
@@ -115,10 +115,12 @@ class StockupCommandTest {
         assertTrue(all.contains("zxdnb"), all);
         assertTrue(all.contains("已连接"), all);
         assertTrue(all.contains("已配对"), all);
+        assertTrue(all.contains("3 完成 / 24 总"), all);
+        assertTrue(all.contains("待网页确认"), "进度行要保留网页确认信息：" + all);
 
         StockupCommand.StatusView fresh = new StockupCommand.StatusView(
                 "http://127.0.0.1:8787", "默认值", false, "未配置",
-                "uuid", "name", "未连接", false, "", "(无)");
+                "uuid", "name", "未连接", false, "", "(无)", "");
         String freshText = String.join("\n", StockupCommand.statusLines(fresh));
         assertTrue(freshText.contains("未配置"), freshText);
         assertTrue(freshText.contains("/stockup bind"), "未配对时要提示怎么配对：" + freshText);

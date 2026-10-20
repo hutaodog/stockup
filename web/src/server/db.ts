@@ -253,7 +253,7 @@ export interface ProjectSummary {
   volume: { x: number; y: number; z: number }
   regionCount: number
   author: string
-  progress: { prepared: number; delivered: number; percent: number }
+  progress: { prepared: number; cap: number; delivered: number; confirmed: number; percent: number }
 }
 
 export function listProjects (db: Db): ProjectSummary[] {
@@ -265,8 +265,14 @@ export function listProjects (db: Db): ProjectSummary[] {
 
 export function projectSummary (db: Db, p: ProjectRow): ProjectSummary {
   const agg = db
-    .prepare('SELECT COALESCE(SUM(prepared),0) AS prepared, COALESCE(SUM(confirmed),0) AS confirmed FROM material WHERE project_id = ?')
-    .get(p.id) as { prepared: number; confirmed: number }
+    .prepare(
+      `SELECT COALESCE(SUM(cap),0) AS cap,
+              COALESCE(SUM(prepared),0) AS prepared,
+              COALESCE(SUM(delivered),0) AS delivered,
+              COALESCE(SUM(confirmed),0) AS confirmed
+         FROM material WHERE project_id = ?`
+    )
+    .get(p.id) as { cap: number; prepared: number; delivered: number; confirmed: number }
   return {
     id: p.id,
     name: p.name,
@@ -285,8 +291,11 @@ export function projectSummary (db: Db, p: ProjectRow): ProjectSummary {
     author: p.author,
     progress: {
       prepared: agg.prepared,
-      delivered: agg.confirmed,
-      percent: agg.prepared > 0 ? Math.round((agg.confirmed / agg.prepared) * 1000) / 10 : 0
+      cap: agg.cap,
+      delivered: agg.delivered,
+      confirmed: agg.confirmed,
+      // 进度一律以「已入库 / 备货量」为准（P20）
+      percent: agg.cap > 0 ? Math.round((agg.delivered / agg.cap) * 1000) / 10 : 0
     }
   }
 }
@@ -595,17 +604,18 @@ export function removeMember (db: Db, uuid: string): boolean {
   return db.prepare('DELETE FROM member WHERE uuid = ?').run(uuid).changes > 0
 }
 
-/** 项目级统计（进度页 4 张卡 + 6 个分类）。 */
+/** 项目级统计（进度页 4 张卡 + 6 个分类）。进度一律 = 已入库 / 备货量（P20）。 */
 export function projectProgress (db: Db, projectId: number) {
   const totals = db
     .prepare(
       `SELECT COALESCE(SUM(demand),0) AS demand,
               COALESCE(SUM(prepared),0) AS prepared,
+              COALESCE(SUM(cap),0) AS cap,
               COALESCE(SUM(taken),0) AS taken,
               COALESCE(SUM(delivered),0) AS delivered,
               COALESCE(SUM(confirmed),0) AS confirmed,
               COUNT(*) AS kinds,
-              SUM(CASE WHEN confirmed >= prepared AND prepared > 0 THEN 1 ELSE 0 END) AS doneKinds
+              SUM(CASE WHEN delivered >= cap AND cap > 0 THEN 1 ELSE 0 END) AS doneKinds
          FROM material WHERE project_id = ?`
     )
     .get(projectId) as any
@@ -615,7 +625,9 @@ export function projectProgress (db: Db, projectId: number) {
               COUNT(*) AS kinds,
               COALESCE(SUM(demand),0) AS demand,
               COALESCE(SUM(prepared),0) AS prepared,
+              COALESCE(SUM(cap),0) AS cap,
               COALESCE(SUM(taken),0) AS taken,
+              COALESCE(SUM(delivered),0) AS delivered,
               COALESCE(SUM(confirmed),0) AS confirmed
          FROM material WHERE project_id = ? GROUP BY category`
     )

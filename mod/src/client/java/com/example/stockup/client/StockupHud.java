@@ -13,7 +13,8 @@ import java.util.List;
  * 左上「我的备货任务」HUD，照 {@code analysis\crops\hud_L.jpg / hud_R.jpg / hud_head3.jpg} 画：
  * 表头「我的备货任务」+ 右上计数器「N 完成 · 总数」；3 列 × 8 行；
  * 每行 = 图标 + 中文名 /「已有 x / y」/ 右侧橙色「缺 z」；
- * 完成行整行绿底 + 左侧绿条，文案变「网站已确认 x / y」+「✓ 已完成」。
+ * 完成行整行绿底 + 左侧绿条，第二行仍是「已有 x / y」+「✓ 已完成」（1.0.2 起不再用 confirmed 当主显示），
+ * 若 confirmed &lt; need 再跟一小段暗黄的「（网页待确认）」。
  */
 public final class StockupHud {
 
@@ -34,6 +35,8 @@ public final class StockupHud {
     private static final int TEXT_DIM = 0xFFB0B0B0;
     private static final int ORANGE = 0xFFFFA033;
     private static final int GREEN = 0xFF66FF66;
+    /** 「（网页待确认）」小字：暗黄，别抢主文案。 */
+    private static final int HINT = 0xCCE8C24D;
 
     private StockupHud() {
     }
@@ -90,7 +93,12 @@ public final class StockupHud {
 
             int textX = rx + PAD + BAR_WIDTH + ICON + 3;
             g.text(font, row.line1(), textX, ry + 2, TEXT, true);
-            g.text(font, row.line2(), textX, ry + 13, TEXT_DIM, true);
+            String line2 = row.line2();
+            g.text(font, line2, textX, ry + 13, TEXT_DIM, true);
+            // 1.0.2：完成行但网站还没确认 → 第二行后面跟一小段暗黄提示
+            if (row.hasConfirmHint()) {
+                g.text(font, row.confirmHint(), textX + font.width(line2) + 2, ry + 13, HINT, true);
+            }
 
             String right = row.right();
             g.text(font, right, rx + COL_WIDTH - PAD - font.width(right), ry + 8,

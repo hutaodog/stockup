@@ -101,7 +101,9 @@ export function tasksFor (db: Db, playerUuid: string): TasksResult {
       box,
       stack,
       item,
-      done: r.amount > 0 && r.confirmed >= r.amount
+      // P20：完成口径 = **已入库 >= 认领量**（与网页 percent 同一口径）；
+      // confirmed（双端一致）只作信息字段，不再参与完成判定。
+      done: r.amount > 0 && r.delivered >= r.amount
     }
   })
   return { generatedAt: nowIso(), tasks }
@@ -217,7 +219,10 @@ export function ingest (db: Db, payload: IngestPayload): IngestResult {
        ON CONFLICT(player_uuid, dimension, cx, cy, cz, material_id)
          DO UPDATE SET max_count = excluded.max_count, updated_at = excluded.updated_at`
     )
-    const addDelivered = db.prepare('UPDATE claim SET delivered = delivered + ?, updated_at = ? WHERE id = ?')
+    // P20：claim.delivered 按**认领量封顶** —— 超出部分仍如实记在容器台账（container_count.max_count），
+    // 只是不再计入"认领完成量"。这样 delivered <= amount 恒成立，网页与游戏内数字一致。
+    const addDelivered = db.prepare('UPDATE claim SET delivered = MIN(delivered + ?, amount), updated_at = ? WHERE id = ?')
+    const readDelivered = db.prepare('SELECT delivered FROM claim WHERE id = ?')
 
     for (const it of items) {
       const materialId = String(it?.materialId ?? '').trim()
@@ -236,16 +241,17 @@ export function ingest (db: Db, payload: IngestPayload): IngestResult {
       }
       const claimProjectId = claim.project_id
       touchedProjects.add(claimProjectId)
+      const before = (readDelivered.get(claim.id) as { delivered: number }).delivered
       const prev = (readMax.get(uuid, dimension, pos[0], pos[1], pos[2], materialId) as { max_count: number } | undefined)?.max_count ?? 0
-      let delta = 0
       if (count > prev) {
-        delta = count - prev
+        // 容器台账记真实历史最大值（不封顶，不丢数据）
         writeMax.run({ uuid, dim: dimension, cx: pos[0], cy: pos[1], cz: pos[2], mid: materialId, count, ts: nowIso() })
-        addDelivered.run(delta, nowIso(), claim.id)
+        addDelivered.run(count - prev, nowIso(), claim.id)
         refreshConfirmed(db, claim.id)
       }
-      const after = db.prepare('SELECT delivered FROM claim WHERE id = ?').get(claim.id) as { delivered: number }
-      accepted.push({ materialId, projectId: claimProjectId, accepted: delta, totalDelivered: after.delivered })
+      const after = readDelivered.get(claim.id) as { delivered: number }
+      // accepted = 这次真正计入"认领完成量"的增量（封顶后可能小于容器里新增的量）
+      accepted.push({ materialId, projectId: claimProjectId, accepted: after.delivered - before, totalDelivered: after.delivered })
     }
     for (const pid of touchedProjects) syncMaterialAggregates(db, pid)
     return { ok: true, accepted, rejected }

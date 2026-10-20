@@ -718,3 +718,155 @@ describe('多项目：同材料多项目时入库记到当前项目', () => {
     await jsonFetch(`${srv.base}/api/console/projects/${projectB}/activate`, { method: 'POST', body: '{}' })
   })
 })
+
+/**
+ * P20：完成口径统一为「已入库」。
+ * 现场 bug：玩家没报"已备" → confirmed 恒 0 → 网页进度 0%，但游戏内 HUD 因为看 delivered 已经打勾。
+ * 现在两端都以 delivered 为准，claim.delivered 按认领量封顶。
+ */
+describe('P20：完成口径 = 已入库（与游戏内 HUD 一致）', () => {
+  const SAND = 'minecraft:sand'
+  const CAP_314 = 314 // 单输出12gt 里 sand 需求 251 → ceil(251 × 1.25) = 314（与现场数据一致）
+
+  /** 每个用例都上传一份新投影，拿到干净的 sand(314)。 */
+  async function freshProjectWithSand (uuid: string, amount = CAP_314): Promise<{ projectId: number; cap: number }> {
+    const up = await uploadProject(srv.base, SINGLE_12GT)
+    const pid = up.body.projectId
+    const mats = await jsonFetch(`${srv.base}/api/console/projects/${pid}/materials`)
+    const sand = mats.body.materials.find((m: any) => m.materialId === SAND)
+    expect(sand, '新项目里应该有 sand').toBeTruthy()
+    const claim = await jsonFetch(`${srv.base}/api/v1/claims`, {
+      method: 'POST',
+      body: JSON.stringify({ projectId: pid, playerUuid: uuid, playerName: 'Sand', items: [{ materialId: SAND, amount }] })
+    })
+    expect(claim.body.items[0].accepted).toBe(amount)
+    return { projectId: pid, cap: sand.cap }
+  }
+
+  async function materialOf (pid: number, materialId = SAND): Promise<any> {
+    const mats = await jsonFetch(`${srv.base}/api/console/projects/${pid}/materials`)
+    return mats.body.materials.find((m: any) => m.materialId === materialId)
+  }
+
+  function ingest (uuid: string, projectPos: number[], count: number, clientSeq: number) {
+    return jsonFetch(`${srv.base}/api/v1/ingest`, {
+      method: 'POST',
+      token: srv.token,
+      body: JSON.stringify({
+        playerUuid: uuid,
+        dimension: 'minecraft:overworld',
+        containerPos: projectPos,
+        containerType: 'minecraft:barrel',
+        clientSeq,
+        items: [{ materialId: SAND, count }]
+      })
+    })
+  }
+
+  it('① 认领 314、报 576 → delivered 封顶 314、percent=100、done=true', async () => {
+    const uuid = UUID(970)
+    const { projectId: pid, cap } = await freshProjectWithSand(uuid)
+    expect(cap).toBe(CAP_314)
+
+    const r = await ingest(uuid, [-101, 103, 259], 576, 1)
+    expect(r.status).toBe(200)
+    // accepted = 真正计入"认领完成量"的增量（封顶后 = 314），不是容器里的 576
+    expect(r.body.accepted).toEqual([{ materialId: SAND, projectId: pid, accepted: 314, totalDelivered: 314 }])
+
+    const m = await materialOf(pid)
+    expect(m.delivered).toBe(314)
+    expect(m.percent).toBe(100)
+    expect(m.status).toBe('done')
+
+    const t = await jsonFetch(`${srv.base}/api/v1/tasks?playerUuid=${uuid}`, { token: srv.token })
+    const task = t.body.tasks.find((x: any) => x.materialId === SAND)
+    expect(task.done).toBe(true)
+    expect(task.delivered).toBe(314)
+  })
+
+  it('② 玩家没报"已备"（prepared=0）时 done 仍为 true', async () => {
+    const uuid = UUID(971)
+    const { projectId: pid } = await freshProjectWithSand(uuid)
+    await ingest(uuid, [-101, 104, 259], 400, 1)
+    const t = await jsonFetch(`${srv.base}/api/v1/tasks?playerUuid=${uuid}`, { token: srv.token })
+    const task = t.body.tasks.find((x: any) => x.materialId === SAND)
+    expect(task.prepared).toBe(0) // 从没调用过 /prepare
+    expect(task.done).toBe(true)
+    const d = db()
+    try {
+      const row = d.prepare('SELECT prepared, delivered, confirmed, amount FROM claim WHERE project_id=? AND material_id=? AND player_uuid=?').get(pid, SAND, uuid) as any
+      expect(row.prepared).toBe(0)
+      expect(row.confirmed).toBe(0) // confirmed 仍是 min(prepared,…)，只是不再影响 done
+      expect(row.delivered).toBe(CAP_314)
+    } finally {
+      d.close()
+    }
+  })
+
+  it('③ 已入库 50 / 314 → percent = 15.9、done=false', async () => {
+    const uuid = UUID(972)
+    const { projectId: pid } = await freshProjectWithSand(uuid)
+    await ingest(uuid, [-102, 103, 259], 50, 1)
+    const m = await materialOf(pid)
+    expect(m.delivered).toBe(50)
+    expect(m.percent).toBe(15.9)
+    expect(m.cap).toBe(CAP_314)
+    const t = await jsonFetch(`${srv.base}/api/v1/tasks?playerUuid=${uuid}`, { token: srv.token })
+    const task = t.body.tasks.find((x: any) => x.materialId === SAND)
+    expect(task.done).toBe(false)
+    expect(task.delivered).toBe(50)
+  })
+
+  it('④ 同一容器重复/超量上报不会产生 > 认领量 的 delivered（但容器台账如实记 999）', async () => {
+    const uuid = UUID(973)
+    const { projectId: pid } = await freshProjectWithSand(uuid)
+    const pos = [-103, 103, 259]
+    const first = await ingest(uuid, pos, 576, 1)
+    expect(first.body.accepted[0].totalDelivered).toBe(CAP_314)
+    // 同内容重投（新 clientSeq）→ 0 增量
+    const again = await ingest(uuid, pos, 576, 2)
+    expect(again.body.accepted).toEqual([{ materialId: SAND, projectId: pid, accepted: 0, totalDelivered: CAP_314 }])
+    // 再涨到 999 → 仍然不能超过认领量
+    const more = await ingest(uuid, pos, 999, 3)
+    expect(more.body.accepted).toEqual([{ materialId: SAND, projectId: pid, accepted: 0, totalDelivered: CAP_314 }])
+
+    const d = db()
+    try {
+      const claim = d.prepare('SELECT delivered, amount FROM claim WHERE project_id=? AND material_id=? AND player_uuid=?').get(pid, SAND, uuid) as any
+      expect(claim.delivered).toBe(CAP_314)
+      expect(claim.delivered).toBeLessThanOrEqual(claim.amount)
+      // 容器台账不封顶：数据不能丢
+      const ledger = d.prepare('SELECT max_count FROM container_count WHERE player_uuid=? AND material_id=? AND cx=? AND cy=? AND cz=?').get(uuid, SAND, ...pos) as any
+      expect(ledger.max_count).toBe(999)
+    } finally {
+      d.close()
+    }
+    const m = await materialOf(pid)
+    expect(m.delivered).toBe(CAP_314)
+    expect(m.percent).toBe(100)
+  })
+
+  it('⑤ tasks 的 done 与网页 percent 同源（都基于 delivered）', async () => {
+    // 一半的情况：percent 50、done=false
+    const u1 = UUID(974)
+    const p1 = await freshProjectWithSand(u1)
+    await ingest(u1, [-104, 103, 259], 157, 1)
+    const m1 = await materialOf(p1.projectId)
+    const t1 = await jsonFetch(`${srv.base}/api/v1/tasks?playerUuid=${u1}`, { token: srv.token })
+    const task1 = t1.body.tasks.find((x: any) => x.materialId === SAND)
+    expect(m1.percent).toBe(50)
+    expect(task1.done).toBe(false)
+
+    // 满载的情况：percent 100、done=true（同一个项目里换个人）
+    const u2 = UUID(975)
+    await jsonFetch(`${srv.base}/api/v1/claims`, {
+      method: 'POST',
+      body: JSON.stringify({ projectId: p1.projectId, playerUuid: u2, playerName: 'Full', items: [{ materialId: SAND, amount: CAP_314 }] })
+    })
+    await ingest(u2, [-105, 103, 259], 314, 1)
+    const t2 = await jsonFetch(`${srv.base}/api/v1/tasks?playerUuid=${u2}`, { token: srv.token })
+    const task2 = t2.body.tasks.find((x: any) => x.materialId === SAND)
+    expect(task2.done).toBe(true)
+    expect(task2.delivered).toBe(CAP_314)
+  })
+})

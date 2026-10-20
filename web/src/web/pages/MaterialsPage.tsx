@@ -218,7 +218,7 @@ export function MaterialsPage (props: {
                       <td>
                         <div className="col">
                           <span className="num small">
-                            {fmt(m.confirmed)} / {fmt(m.prepared)}　{m.percent}%
+                            {fmt(m.delivered)} / {fmt(m.cap)}　{m.percent}%
                           </span>
                           <Bar percent={m.percent} />
                         </div>
@@ -275,11 +275,16 @@ function MaterialCard (props: {
           <span className="muted">？ 未派发</span>
         )}
         <div className="spacer" />
-        <span className="num muted small">
-          {fmt(m.confirmed)} / {fmt(m.prepared)}
+        <span className="num muted small" title="已入库 / 备货量（可认领上限）">
+          已入库 {fmt(m.delivered)} / {fmt(m.cap)}
         </span>
         <span className="num small">{m.percent}%</span>
       </div>
+      {m.confirmed > 0 && (
+        <div className="muted small num" title="网页与游戏双端都确认过的数量（信息字段，不参与完成判定）">
+          网页已确认 {fmt(m.confirmed)}（{m.confirmedPercent}%）
+        </div>
+      )}
       <Bar percent={m.percent} kind={m.status === 'done' ? '' : 'blue'} />
     </div>
   )

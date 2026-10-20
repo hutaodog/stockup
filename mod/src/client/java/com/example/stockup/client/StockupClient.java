@@ -61,7 +61,7 @@ public class StockupClient implements ClientModInitializer {
     public static final String MOD_ID = "stockup";
     /** 目标 MC 版本（任务书 §5：视频里是 26.1.2，按用户当前版本 26.2 做）。 */
     public static final String MC_VERSION = "26.2";
-    public static final String MOD_VERSION = "1.0.1";
+    public static final String MOD_VERSION = "1.0.2";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
@@ -168,7 +168,8 @@ public class StockupClient implements ClientModInitializer {
                 s == null ? "还没开始心跳" : s.status(),
                 s != null && s.bound(),
                 s == null ? "" : s.boundName(),
-                config.file() == null ? "(无)" : config.file().toString());
+                config.file() == null ? "(无)" : config.file().toString(),
+                s == null ? "还没有任务" : s.hud().progressSummary());
     }
 
     /** {@code /stockup bind <code>}：配对码绑定（网络在后台线程做，结果下一 tick 打到聊天栏）。 */

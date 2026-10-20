@@ -93,7 +93,7 @@ export function SettingsPage (props: { state: StateData; staff: boolean; refresh
             <div className="card-title">当前项目进度</div>
           </div>
           <div style={{ padding: 16 }} className="muted small num">
-            整体完成 {state.cards.overall.percent}%（{fmt(state.cards.overall.confirmed)} / {fmt(state.cards.overall.prepared)}）· 已派发{' '}
+            整体完成 {state.cards.overall.percent}%（{fmt(state.cards.overall.delivered)} / {fmt(state.cards.overall.cap)}）· 已派发{' '}
             {state.cards.dispatched.percent}%（{fmt(state.cards.dispatched.taken)}）· 已入库 {fmt(state.cards.delivered.count)} 个 ·{' '}
             {state.cards.kinds.doneKinds} 个种类已完成
           </div>

@@ -375,6 +375,45 @@ if (tintIds.length) {
 }
 
 
+// ---------- 5.8 动画贴图裁帧：water/fire/lava/kelp 等在资源包里是「竖向动画帧拼图」（如 16x512），
+// 直接塞进方形图标框会变成一条细线，所以只取第一帧（顶部 16x16）。
+function pngSize (file) {
+  try {
+    const buf = fs.readFileSync(file)
+    if (buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47) return null
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
+  } catch { return null }
+}
+{
+  const ff = findFfmpeg()
+  const cropped = []
+  if (ff) {
+    const scratch = path.join(OUT, '.crop.png')
+    for (const e of entries) {
+      const file = path.join(OUT, e.icon)
+      if (!fs.existsSync(file)) continue
+      const size = pngSize(file)
+      if (!size) continue
+      const { width, height } = size
+      if (height <= width || height % width !== 0) continue
+      try {
+        execFileSync(ff, ['-y', '-loglevel', 'error', '-i', file, '-vf', `crop=${width}:${width}:0:0`, '-frames:v', '1', scratch], { stdio: 'ignore' })
+        fs.renameSync(scratch, file)
+        e.source += ` +cropFrame(${width}x${height}→${width}x${width})`
+        cropped.push(e.id)
+      } catch (err) {
+        console.warn(`  裁帧失败 ${e.id}: ${err.message}`)
+      }
+    }
+    if (fs.existsSync(scratch)) fs.rmSync(scratch, { force: true })
+  } else {
+    console.warn('⚠ 没找到 ffmpeg，跳过动画帧裁剪（水/火/海带等图标会是一条细线）')
+  }
+  if (cropped.length) {
+    console.log(`已把 ${cropped.length} 张动画帧拼图裁成首帧：${cropped.slice(0, 12).join(', ')}${cropped.length > 12 ? ' …' : ''}`)
+  }
+}
+
 // ---------- 6. 落库：index.json / names.csv / README ----------
 const meta = {
   generatedAt: new Date().toISOString(),

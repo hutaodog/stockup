@@ -9,7 +9,8 @@ import java.util.List;
  * <p>布局：左上，3 列 × 8 行 = 24 项；表头「我的备货任务」，右上计数器。
  * <ul>
  *   <li>每行：图标 + 中文名（缺 nameZh 回退英文 id）/ 第二行 {@code 已有 x / y} / 右侧橙色 {@code 缺 z}</li>
- *   <li>完成态：整行绿底 + 左侧绿条，第二行变 {@code 网站已确认 x / y}，右侧 {@code ✓ 已完成}</li>
+ *   <li>完成态：整行绿底 + 左侧绿条，第二行仍是 {@code 已有 x / y}，右侧 {@code ✓ 已完成}；
+ *       若 {@code confirmed < need} 再在行尾跟一小段「（网页待确认）」暗黄提示</li>
  *   <li>排序：按"缺"降序，完成项沉底</li>
  *   <li>缺数 = need − delivered；delivered ≥ need 即已完成</li>
  * </ul>
@@ -22,6 +23,9 @@ public final class HudModel {
     /** 3 列 × 8 行 = 24 项（截图里正好 24 行）。 */
     public static final int MAX_ROWS = COLUMN_COUNT * ROWS_PER_COLUMN;
 
+    /** 完成行但网站还没确认时，行尾的小字提示（1.0.2）。 */
+    public static final String HINT_PENDING_CONFIRM = "（网页待确认）";
+
     /** 一行。 */
     public record Row(String materialId, String name, long need, long delivered, long confirmed,
                       long missing, boolean done) {
@@ -31,11 +35,35 @@ public final class HudModel {
             return name;
         }
 
-        /** 第二行：未完成 {@code 已有 x / y}；已完成 {@code 网站已确认 x / y}。 */
+        /**
+         * 显示用入库量：服务端封顶前的历史数据可能 {@code delivered > need}（如 576/314），
+         * 显示时按 need 截断，别把玩家吓一跳。
+         */
+        public long displayedDelivered() {
+            return need >= 0L && delivered > need ? need : delivered;
+        }
+
+        /**
+         * 第二行：**完成与否都统一显示「已有 x / y」**（1.0.2 口径）。
+         *
+         * <p>以前完成行显示 {@code 网站已确认 confirmed / need}，但 confirmed 是服务端"双端一致"概念
+         * （≈ min(已备, 已入库, 认领量)），玩家没报"已备"时恒为 0 → 出现「网站已确认 0 / 314 + ✓ 已完成」
+         * 这种让人以为"入库量是 0"的怪行。现在只显示玩家真正关心的入库量。
+         */
         public String line2() {
             return done
                     ? "网站已确认 " + confirmed + " / " + need
-                    : "已有 " + delivered + " / " + need;
+                    : "已有 " + displayedDelivered() + " / " + need;
+        }
+
+        /** 完成行且 {@code confirmed < need} → 行尾加「（网页待确认）」小字。 */
+        public boolean hasConfirmHint() {
+            return done && confirmed < need;
+        }
+
+        /** 小字提示文本；不需要提示时为空串。 */
+        public String confirmHint() {
+            return hasConfirmHint() ? HINT_PENDING_CONFIRM : "";
         }
 
         /** 右侧：未完成 {@code 缺 z}；已完成 {@code ✓ 已完成}。 */
@@ -121,5 +149,49 @@ public final class HudModel {
 
     public boolean allDone() {
         return total > 0 && completed == total;
+    }
+
+    /** 全部任务「已有」合计（显示口径，已按 need 截断）。 */
+    public long deliveredTotal() {
+        long sum = 0L;
+        for (Row row : rows) {
+            sum += row.displayedDelivered();
+        }
+        return sum;
+    }
+
+    /** 全部任务「网站已确认」合计（只给 /stockup status 用，HUD 行里不再当主显示）。 */
+    public long confirmedTotal() {
+        long sum = 0L;
+        for (Row row : rows) {
+            sum += row.confirmed();
+        }
+        return sum;
+    }
+
+    /** 还有几条完成行在等网页确认。 */
+    public int pendingConfirmCount() {
+        int count = 0;
+        for (Row row : rows) {
+            if (row.hasConfirmHint()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** /stockup status 的进度摘要：{@code 3 完成 / 24 总，已入库 812，网页已确认 512}。 */
+    public String progressSummary() {
+        if (total == 0) {
+            return "还没有任务";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(completed).append(" 完成 / ").append(total).append(" 总");
+        sb.append("，已入库 ").append(StackMath.grouped(deliveredTotal()));
+        if (pendingConfirmCount() > 0) {
+            sb.append("，其中 ").append(pendingConfirmCount()).append(" 条待网页确认（已确认 ")
+                    .append(StackMath.grouped(confirmedTotal())).append("）");
+        }
+        return sb.toString();
     }
 }

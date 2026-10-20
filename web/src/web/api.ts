@@ -44,6 +44,8 @@ export interface MaterialView {
   stack: number
   item: number
   percent: number
+  /** 双端确认 / 上限（信息字段，不参与完成判定；P20） */
+  confirmedPercent: number
   claimers: string[]
   status: 'idle' | 'active' | 'done'
 }
@@ -88,13 +90,35 @@ export interface ProgressData {
     updatedAt: string
   }
   cards: {
-    overall: { percent: number; confirmed: number; prepared: number; delivered: number }
+    /** overall.percent = 已入库 / 备货量（P20） */
+    overall: { percent: number; delivered: number; prepared: number; cap: number; confirmed: number }
     dispatched: { percent: number; taken: number; prepared: number }
-    delivered: { count: number; prepared: number }
+    delivered: { count: number; prepared: number; confirmed: number }
     kinds: { total: number; tasks: number; multiplier: number; doneKinds: number; players: number }
   }
-  totals: { demand: number; prepared: number; taken: number; delivered: number; confirmed: number; kinds: number; percent: number }
-  categories: Array<{ category: string; kinds: number; demand: number; prepared: number; taken: number; confirmed: number; percent: number }>
+  totals: {
+    demand: number
+    prepared: number
+    cap: number
+    taken: number
+    delivered: number
+    confirmed: number
+    kinds: number
+    percent: number
+    confirmedPercent: number
+  }
+  categories: Array<{
+    category: string
+    kinds: number
+    demand: number
+    prepared: number
+    cap: number
+    taken: number
+    delivered: number
+    confirmed: number
+    percent: number
+    confirmedPercent: number
+  }>
   materials: MaterialView[]
   members: { online: number; total: number; list: MemberView[] }
   automation: { status: string; statusText: string; clientConnected: number; note: string; bridge: string }

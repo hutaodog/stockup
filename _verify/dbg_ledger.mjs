@@ -1,0 +1,16 @@
+﻿import Database from "better-sqlite3";
+const db=new Database("F:/xiangmu/mod/web/data/checklist.db",{readonly:true});
+const cur=db.prepare("SELECT id,file_name,total_blocks FROM project WHERE is_current=1").get();
+console.log("当前项目: " + cur.id + " " + cur.file_name);
+console.log("\n=== 认领行（当前项目，你的 UUID）===");
+for(const r of db.prepare("SELECT id,material_id,amount,prepared,delivered,confirmed FROM claim WHERE project_id=? ORDER BY id").all(cur.id)) console.log("  %s amount=%d prepared=%d delivered=%d confirmed=%d", r.material_id.replace('minecraft:',''), r.amount, r.prepared, r.delivered, r.confirmed);
+console.log("\n=== material 表里这几样的聚合（material.delivered/taken）===");
+for(const r of db.prepare("SELECT material_id,demand,cap,taken,prepared,delivered FROM material WHERE project_id=? AND delivered>0 OR (project_id=? AND prepared>0)").all(cur.id,cur.id)) console.log("  %s demand=%d cap=%d taken=%d prepared=%d delivered=%d", (r.material_id||'').replace('minecraft:',''), r.demand, r.cap, r.taken, r.prepared, r.delivered);
+console.log("\n=== material 表总计（当前项目）===");
+const agg=db.prepare("SELECT COUNT(*) n, SUM(demand) d, SUM(taken) t, SUM(prepared) p, SUM(delivered) dl FROM material WHERE project_id=?").get(cur.id);
+console.log("  材料 %d 种, 需求合计=%d, taken=%d, prepared=%d, delivered=%d", agg.n, agg.d, agg.t, agg.p, agg.dl);
+console.log("\n=== 容器台账（container_count，最近 8 条）===");
+for(const r of db.prepare("SELECT player_uuid,dimension,cx,cy,cz,material_id,max_count,updated_at FROM container_count ORDER BY updated_at DESC LIMIT 8").all()) console.log("  %s @%d,%d,%d %s max=%d  %s", r.material_id.replace('minecraft:',''), r.cx,r.cy,r.cz, r.dimension.replace('minecraft:',''), r.max_count, r.updated_at);
+console.log("\n=== ingest 日志（最近 5 条响应前 200 字）===");
+for(const r of db.prepare("SELECT client_seq,response,created_at FROM ingest_log ORDER BY created_at DESC LIMIT 5").all()) console.log("  seq=%s %s  %s", r.client_seq, r.created_at, String(r.response).slice(0,200));
+db.close();

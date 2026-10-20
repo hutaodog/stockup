@@ -198,9 +198,12 @@ function materialView (m: ReturnType<typeof listMaterials>[number], claimerNames
     box: toBoxStackItem(m.prepared).box,
     stack: toBoxStackItem(m.prepared).stack,
     item: toBoxStackItem(m.prepared).item,
-    percent: m.prepared > 0 ? Math.round((m.confirmed / m.prepared) * 1000) / 10 : 0,
+    // P20：进度一律 = 已入库 / 可认领上限（= 备货量，除非开了允许超领）。
+    // confirmed（双端确认）保留为信息字段，只在 UI 上做次要提示，不再参与完成判定。
+    percent: m.cap > 0 ? Math.round((m.delivered / m.cap) * 1000) / 10 : 0,
+    confirmedPercent: m.cap > 0 ? Math.round((m.confirmed / m.cap) * 1000) / 10 : 0,
     claimers: claimerNames.get(m.material_id) ?? [],
-    status: m.confirmed >= m.prepared && m.prepared > 0 ? 'done' : m.taken > 0 || m.delivered > 0 ? 'active' : 'idle'
+    status: m.delivered >= m.cap && m.cap > 0 ? 'done' : m.taken > 0 || m.delivered > 0 ? 'active' : 'idle'
   }
 }
 
@@ -469,7 +472,9 @@ function projectSummaryView (db: Db, id: number) {
   const prog = projectProgress(db, id)
   const members = listMembers(db)
   const t = prog.totals
-  const percent = t.prepared > 0 ? Math.round((t.confirmed / t.prepared) * 1000) / 10 : 0
+  // P20：整体完成 = 已入库 / 备货量（与材料行、游戏内 HUD 同一口径）
+  const percent = t.cap > 0 ? Math.round((t.delivered / t.cap) * 1000) / 10 : 0
+  const confirmedPercent = t.cap > 0 ? Math.round((t.confirmed / t.cap) * 1000) / 10 : 0
   const dispatched = t.prepared > 0 ? Math.round((t.taken / t.prepared) * 1000) / 10 : 0
   const lastSync = new Date().toISOString()
   return {
@@ -487,28 +492,34 @@ function projectSummaryView (db: Db, id: number) {
       updatedAt: p.updated_at
     },
     cards: {
-      overall: { percent, confirmed: t.confirmed, prepared: t.prepared, delivered: t.delivered },
+      // 整体完成 = 已入库 / 备货量（P20，与材料行、游戏内 HUD 同一口径）
+      overall: { percent, delivered: t.delivered, prepared: t.prepared, cap: t.cap, confirmed: t.confirmed },
       dispatched: { percent: dispatched, taken: t.taken, prepared: t.prepared },
-      delivered: { count: t.delivered, prepared: t.prepared },
+      delivered: { count: t.delivered, prepared: t.prepared, confirmed: t.confirmed },
       kinds: { total: t.kinds, tasks: prog.claims.tasks, multiplier: p.multiplier, doneKinds: t.doneKinds, players: prog.claims.players }
     },
     totals: {
       demand: t.demand,
       prepared: t.prepared,
+      cap: t.cap,
       taken: t.taken,
       delivered: t.delivered,
       confirmed: t.confirmed,
       kinds: t.kinds,
-      percent
+      percent,
+      confirmedPercent
     },
     categories: prog.categories.map((c: any) => ({
       category: c.category,
       kinds: c.kinds,
       demand: c.demand,
       prepared: c.prepared,
+      cap: c.cap,
       taken: c.taken,
+      delivered: c.delivered,
       confirmed: c.confirmed,
-      percent: c.prepared > 0 ? Math.round((c.confirmed / c.prepared) * 1000) / 10 : 0
+      percent: c.cap > 0 ? Math.round((c.delivered / c.cap) * 1000) / 10 : 0,
+      confirmedPercent: c.cap > 0 ? Math.round((c.confirmed / c.cap) * 1000) / 10 : 0
     })),
     materials,
     members: { online: members.filter((m) => m.online).length, total: members.length, list: members },

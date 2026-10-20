@@ -68,7 +68,7 @@ class HudModelTest {
     }
 
     @Test
-    @DisplayName("行文案：已有 x / y、缺 z；完成行变 网站已确认 x / y、✓ 已完成")
+    @DisplayName("行文案：已有 x / y、缺 z；完成行仍是 已有 x / y、✓ 已完成")
     void rowTextsMatchScreenshots() {
         HudModel m = HudModel.build(List.of(
                 task("minecraft:azalea_leaves", "杜鹃树叶", 11407, 292, 0, false),
@@ -80,9 +80,107 @@ class HudModelTest {
         assertEquals("缺 11115", leaves.right());
 
         HudModel.Row ice = row(m, "minecraft:ice");
-        assertEquals("网站已确认 1102 / 1102", ice.line2(), "完成行文案必须是「网站已确认」");
+        assertEquals("已有 1102 / 1102", ice.line2(), "1.0.2：完成行也显示「已有」，不再用 confirmed 当主显示");
         assertEquals("✓ 已完成", ice.right());
         assertTrue(ice.done());
+    }
+
+    // ------------------------------------------------------------ 1.0.2 显示口径
+
+    @Test
+    @DisplayName("1.0.2-① 完成行显示「已有 314 / 314」，不是「网站已确认 0 / 314」")
+    void completedRowShowsDeliveredInsteadOfConfirmed() {
+        // 玩家真实场景：认领量 314、入库 314、但"已备"没报 → confirmed 恒为 0
+        HudModel m = HudModel.build(List.of(task("minecraft:sand", "沙子", 314, 314, 0, false)));
+
+        HudModel.Row sand = row(m, "minecraft:sand");
+        assertTrue(sand.done(), "delivered >= need → 已完成（服务端 done=false 也算）");
+        assertEquals("已有 314 / 314", sand.line2(), "完成行第二行必须显示真实的入库量");
+        assertFalse(sand.line2().contains("网站已确认"), "不许再出现「网站已确认」当主显示");
+        assertEquals("✓ 已完成", sand.right());
+    }
+
+    @Test
+    @DisplayName("1.0.2-② confirmed=0 且 delivered>=need：只多一个「（网页待确认）」，没有别的怪东西")
+    void confirmedZeroOnlyAddsPendingHint() {
+        HudModel m = HudModel.build(List.of(task("minecraft:sand", "沙子", 314, 314, 0, false)));
+        HudModel.Row sand = row(m, "minecraft:sand");
+
+        assertEquals(HudModel.HINT_PENDING_CONFIRM, sand.confirmHint());
+        assertTrue(sand.hasConfirmHint());
+        assertEquals("已有 314 / 314", sand.line2());
+        assertFalse(sand.line2().contains(HudModel.HINT_PENDING_CONFIRM), "提示是独立小字，不混进第二行");
+        assertEquals("✓ 已完成", sand.right());
+        assertEquals(0L, sand.missing(), "已完成不缺料");
+        assertEquals(1, m.pendingConfirmCount());
+    }
+
+    @Test
+    @DisplayName("1.0.2-③ delivered > need（历史数据未封顶）→ 显示 clamp 后的值，不出现 576/314")
+    void deliveredAboveNeedIsClamped() {
+        HudModel m = HudModel.build(List.of(task("minecraft:sand", "沙子", 314, 576, 0, true)));
+        HudModel.Row sand = row(m, "minecraft:sand");
+
+        assertEquals(576L, sand.delivered(), "原始值保留在模型里（不篡改服务端数据）");
+        assertEquals(314L, sand.displayedDelivered(), "显示时按 need 截断");
+        assertEquals("已有 314 / 314", sand.line2());
+        assertFalse(sand.line2().contains("576"));
+        assertEquals(0L, sand.missing());
+        assertTrue(sand.done());
+    }
+
+    @Test
+    @DisplayName("1.0.2-④ confirmed >= need → 不显示「（网页待确认）」")
+    void noHintWhenConfirmedCoversNeed() {
+        HudModel m = HudModel.build(List.of(
+                task("minecraft:sand", "沙子", 314, 314, 314, true),
+                task("minecraft:ice", "冰", 1102, 1102, 1102, true)));
+        HudModel.Row sand = row(m, "minecraft:sand");
+
+        assertFalse(sand.hasConfirmHint(), "网站确认够了就别提示");
+        assertEquals("", sand.confirmHint());
+        assertEquals("已有 314 / 314", sand.line2());
+        assertEquals(0, m.pendingConfirmCount());
+
+        // confirmed 超过 need 也不算"待确认"
+        HudModel over = HudModel.build(List.of(task("minecraft:ice", "冰", 82, 82, 100, true)));
+        assertFalse(row(over, "minecraft:ice").hasConfirmHint());
+    }
+
+    @Test
+    @DisplayName("1.0.2 补充：未完成行不加提示；delivered 正常时原样显示")
+    void unfinishedRowsHaveNoPendingHint() {
+        HudModel m = HudModel.build(List.of(
+                task("minecraft:dirt", "泥土", 12094, 0, 0, false),
+                task("minecraft:sand", "沙子", 314, 100, 0, false)));
+
+        HudModel.Row dirt = row(m, "minecraft:dirt");
+        assertFalse(dirt.hasConfirmHint(), "没完成的行走的是「缺 z」语义，不需要待确认提示");
+        assertEquals("已有 0 / 12094", dirt.line2());
+        assertEquals("缺 12094", dirt.right());
+
+        HudModel.Row sand = row(m, "minecraft:sand");
+        assertFalse(sand.hasConfirmHint());
+        assertEquals("已有 100 / 314", sand.line2());
+        assertEquals(0, m.pendingConfirmCount());
+    }
+
+    @Test
+    @DisplayName("1.0.2 补充：进度摘要给 /stockup status 用（保留 confirmed 信息）")
+    void progressSummaryKeepsConfirmedInfo() {
+        HudModel m = HudModel.build(List.of(
+                task("minecraft:sand", "沙子", 314, 314, 0, true),
+                task("minecraft:dirt", "泥土", 12094, 0, 0, false)));
+
+        assertEquals(314L, m.deliveredTotal());
+        assertEquals(0L, m.confirmedTotal());
+        assertEquals(1, m.pendingConfirmCount());
+        String summary = m.progressSummary();
+        assertTrue(summary.contains("1 完成 / 2 总"), summary);
+        assertTrue(summary.contains("314"), summary);
+        assertTrue(summary.contains("待网页确认"), summary);
+
+        assertEquals("还没有任务", HudModel.empty().progressSummary());
     }
 
     @Test

@@ -97,10 +97,15 @@ public final class StockupCommand {
 
     // ---------------------------------------------------------------- 状态 / 帮助
 
-    /** {@code /stockup status} 的数据来源。 */
+    /**
+     * {@code /stockup status} 的数据来源。
+     *
+     * @param progress 进度摘要（{@link HudModel#progressSummary()}；HUD 行里不显示 confirmed，
+     *                 但在这里保留「网页已确认」信息，方便排查"为什么行尾有（网页待确认）"）
+     */
     public record StatusView(String baseUrl, String baseUrlSource, boolean tokenConfigured, String tokenSource,
                              String playerUuid, String playerName, String lastHandshake, boolean bound,
-                             String boundName, String configFile) {
+                             String boundName, String configFile, String progress) {
     }
 
     public static List<String> statusLines(StatusView view) {
@@ -113,6 +118,8 @@ public final class StockupCommand {
         lines.add(PREFIX + "配对状态：" + (view.bound()
                 ? "已配对：" + view.boundName()
                 : "未配对，用 /stockup bind <配对码> 绑定"));
+        lines.add(PREFIX + "进度：" + (view.progress() == null || view.progress().isBlank()
+                ? "还没有任务" : view.progress()));
         return lines;
     }
 

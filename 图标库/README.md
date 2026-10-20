@@ -26,4 +26,4 @@ node build.mjs --out="<别的目录>"
 - 特殊渲染（箱子等方块实体）走 `textures/entity/chest/*.png`。
 - 中文名来自本机 `assets/.../lang/zh_cn.json`，英文来自 jar 内 `en_us.json`。
 - 贴图版权属 Mojang，此库仅供本地使用，请勿分发。
-- 生成于 2026-10-14T14:42:05.694Z，来源 26.2-Fabric主版本.jar，中文名来自 3c1a6e6c941c547d2ec8b6990c8201d6585e3d59。
+- 生成于 2026-10-20T12:59:57.326Z，来源 26.2-Fabric主版本.jar，中文名来自 3c1a6e6c941c547d2ec8b6990c8201d6585e3d59。

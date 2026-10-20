@@ -50,7 +50,7 @@ export function ProgressPage ({ data }: { data: ProgressData }): JSX.Element {
               <div className="k">整体完成</div>
               <div className="v">{cards.overall.percent}%</div>
               <div className="muted small num">
-                {fmt(cards.overall.confirmed)} / {fmt(cards.overall.prepared)}
+                {fmt(cards.overall.delivered)} / {fmt(cards.overall.cap)}
               </div>
               <div style={{ marginTop: 8 }}>
                 <Bar percent={cards.overall.percent} />
@@ -97,7 +97,7 @@ export function ProgressPage ({ data }: { data: ProgressData }): JSX.Element {
                     </span>
                     <span className="spacer" />
                     <span className="muted small num">
-                      {fmt(c.confirmed)} / {fmt(c.prepared)}
+                      {fmt(c.delivered)} / {fmt(c.cap)}
                     </span>
                   </div>
                   <Bar percent={c.percent} />
@@ -177,14 +177,14 @@ export function ProgressPage ({ data }: { data: ProgressData }): JSX.Element {
                     </td>
                     <td>
                       <div className="num small">
-                        {fmt(m.confirmed)} / {fmt(m.prepared)}　{m.percent}%
+                        {fmt(m.delivered)} / {fmt(m.cap)}　{m.percent}%
                       </div>
                       <div style={{ marginTop: 4 }}>
                         <Bar percent={m.percent} kind={m.status === 'done' ? '' : 'blue'} />
                       </div>
                     </td>
                     <td className="num" style={{ textAlign: 'right' }}>
-                      {fmt(m.confirmed)}
+                      {fmt(m.delivered)}
                     </td>
                     <td className="muted small">{timeAgo(data.lastSync)}</td>
                   </tr>
