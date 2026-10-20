@@ -141,29 +141,56 @@ public final class Contract {
     public record TaskDto(String materialId, String nameZh, long need, long prepared, long delivered,
                           long confirmed, long box, long stack, long item, boolean done) {
 
+        /**
+         * 宽容解析（真实负载核对过：{@code need/prepared/delivered/confirmed/box/stack/item} 是数字、
+         * {@code done} 是布尔、{@code nameZh} 是中文 UTF-8 字符串、{@code materialId} 带 {@code minecraft:} 前缀）。
+         * 数字发成字符串也认；只有 {@code materialId} 缺失时抛（由调用方跳过这一条）。
+         */
         public static TaskDto fromJson(Map<String, Object> o) {
             return new TaskDto(
                     Json.str(o, "materialId"),
                     Json.strOrNull(o, "nameZh"),
-                    Json.num(o, "need"),
-                    Json.num(o, "prepared"),
-                    Json.num(o, "delivered"),
-                    Json.num(o, "confirmed"),
-                    Json.num(o, "box"),
-                    Json.num(o, "stack"),
-                    Json.num(o, "item"),
-                    Json.bool(o, "done"));
+                    Json.numLenient(o, "need", 0L),
+                    Json.numLenient(o, "prepared", 0L),
+                    Json.numLenient(o, "delivered", 0L),
+                    Json.numLenient(o, "confirmed", 0L),
+                    Json.numLenient(o, "box", 0L),
+                    Json.numLenient(o, "stack", 0L),
+                    Json.numLenient(o, "item", 0L),
+                    Json.boolOr(o, "done", false));
         }
     }
 
     /** {@code GET /api/v1/tasks?playerUuid=} → {generatedAt, tasks:[...]} */
     public record TasksResp(long generatedAt, List<TaskDto> tasks) {
+
+        /**
+         * 宽容解析（修 Bug 1）：
+         * <ul>
+         *   <li>{@code generatedAt} 可能是 ISO 8601 字符串或数字，解析不了按 0，**绝不抛异常**；</li>
+         *   <li>{@code tasks} 缺失/不是数组 → 当空列表；</li>
+         *   <li>单条任务数据坏了 → 跳过这一条，不拖垮整轮刷新。</li>
+         * </ul>
+         */
         public static TasksResp fromJson(Map<String, Object> o) {
+            long generatedAt = Timestamps.parseEpochMillis(o.get("generatedAt"));
             List<TaskDto> tasks = new ArrayList<>();
-            for (Object t : Json.arr(o, "tasks")) {
-                tasks.add(TaskDto.fromJson(Json.asObject(t)));
+            Object rawTasks = o.get("tasks");
+            if (rawTasks instanceof List<?> list) {
+                for (Object t : list) {
+                    try {
+                        tasks.add(TaskDto.fromJson(Json.asObject(t)));
+                    } catch (RuntimeException skipped) {
+                        // 单条坏数据（缺 materialId 之类）：跳过，不影响其它任务
+                    }
+                }
             }
-            return new TasksResp(Json.num(o, "generatedAt"), List.copyOf(tasks));
+            return new TasksResp(generatedAt, List.copyOf(tasks));
+        }
+
+        /** generatedAt 是不是没解析出来（给 debug 日志用）。 */
+        public boolean generatedAtUnparsed() {
+            return !Timestamps.parsed(generatedAt);
         }
     }
 

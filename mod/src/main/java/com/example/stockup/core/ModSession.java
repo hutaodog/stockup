@@ -2,6 +2,7 @@ package com.example.stockup.core;
 
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -52,6 +53,13 @@ public final class ModSession {
     private volatile int[] lastIngestPos;
     private volatile String lastPairError = "";
 
+    /** Bug 2 的兜底状态：连续失败计数 / 累计失败 / 被限流抑制的条数 / 最后一次错误。 */
+    private final AtomicInteger consecutiveFailures = new AtomicInteger();
+    private final AtomicLong totalFailures = new AtomicLong();
+    private final AtomicLong suppressedFailures = new AtomicLong();
+    private volatile String lastError = "";
+    private volatile Diagnostics diagnostics = Diagnostics.noop();
+
     public ModSession(BridgeClient client, BridgeOutbox outbox, Executor executor, Clock clock,
                       String playerUuid, String playerName, String mcVersion, String modVersion) {
         this(client, outbox, executor, clock, playerUuid, playerName, mcVersion, modVersion,
@@ -78,19 +86,45 @@ public final class ModSession {
         tick(clock.nowMillis());
     }
 
-    /** 到点就跑 handshake + tasks；任何 tick 都先把队列里积压的按序补发。 */
+    /**
+     * 到点就跑 handshake + tasks；任何 tick 都先把队列里积压的按序补发。
+     *
+     * <p><b>修 Bug 2</b>：提交任务本身、以及每一阶段（补发 / handshake / tasks）都各自兜住
+     * {@link Throwable} —— 以前一个 {@code JsonException} 会把 {@code stockup-bridge} 线程打死，
+     * 之后 HUD 永远停在"暂无备货任务"。现在任何异常只记一条限流的 warn，线程继续跑下一轮。
+     */
     public void tick(long nowMillis) {
         boolean beat = heartbeat.due(nowMillis);
         if (beat) {
             heartbeat.markRun(nowMillis);
         }
-        executor.execute(() -> {
+        try {
+            executor.execute(() -> guardedRound(beat));
+        } catch (Throwable t) {
+            onRoundFailure("提交刷新任务", t);
+        }
+    }
+
+    /** 一轮刷新：每个阶段独立 try/catch，任何一步炸了都不影响后面的阶段和下一轮。 */
+    private void guardedRound(boolean beat) {
+        try {
             outbox.flush();
-            if (beat) {
-                doHandshake();
-                doRefreshTasks();
-            }
-        });
+        } catch (Throwable t) {
+            onRoundFailure("补发队列", t);
+        }
+        if (!beat) {
+            return;
+        }
+        try {
+            doHandshake();
+        } catch (Throwable t) {
+            onRoundFailure("heartbeat(handshake)", t);
+        }
+        try {
+            doRefreshTasks();
+        } catch (Throwable t) {
+            onRoundFailure("刷新任务列表", t);
+        }
     }
 
     private void doHandshake() {
@@ -112,10 +146,69 @@ public final class ModSession {
             Contract.TasksResp resp = client.fetchTasks(playerUuid);
             tasks = resp;
             hud = HudModel.build(resp.tasks());
-            status = "已连接";
+            status = resp.generatedAtUnparsed() ? "已连接（时间戳未识别）" : "已连接";
+            if (resp.generatedAtUnparsed()) {
+                // 修 Bug 1 的 debug 线索：服务端 generatedAt 不是可解析的时间戳，按 0 处理，任务照常显示
+                diagnostics.debug("服务端 generatedAt 不是可解析的时间戳，按 " + Timestamps.UNPARSED
+                        + " 处理（任务列表照常显示，共 " + resp.tasks().size() + " 条）");
+            }
+            onRoundSuccess();
         } catch (BridgeClient.BridgeException e) {
             status = e.offline() ? "离线" : ("错误 " + e.statusCode());
         }
+    }
+
+    // ---------------------------------------------------------------- 异常兜底（Bug 2）
+
+    /** 连续失败多少次日志里记一条（限流，别刷屏）。 */
+    static final int LOG_THROTTLE = 20;
+
+    /** 记录一次本轮失败：计数 + 限流日志 + 状态文本，绝不抛出。 */
+    private void onRoundFailure(String stage, Throwable error) {
+        int consecutive = consecutiveFailures.incrementAndGet();
+        totalFailures.incrementAndGet();
+        String message = error == null ? "unknown" : (error.getClass().getSimpleName()
+                + (error.getMessage() == null ? "" : ": " + error.getMessage()));
+        lastError = stage + " → " + message;
+        status = "刷新失败（连续 " + consecutive + " 次）：" + message;
+        if (consecutive == 1 || consecutive % LOG_THROTTLE == 0) {
+            diagnostics.warn("[stockup] " + stage + " 失败（连续 " + consecutive + " 次，本次运行累计 "
+                    + totalFailures.get() + " 次，已抑制 " + suppressedFailures.get() + " 条）：" + message
+                    + "；线程继续跑下一轮");
+        } else {
+            suppressedFailures.incrementAndGet();
+        }
+    }
+
+    /** 一轮成功：清零失败计数（下一次失败会重新记一条）。 */
+    private void onRoundSuccess() {
+        if (consecutiveFailures.getAndSet(0) != 0) {
+            suppressedFailures.set(0L);
+            diagnostics.debug("刷新恢复正常，失败计数已清零");
+        }
+    }
+
+    /** 诊断日志出口（默认丢弃；客户端注入 LOGGER，测试注入收集器）。 */
+    public interface Diagnostics {
+        void warn(String message);
+
+        void debug(String message);
+
+        static Diagnostics noop() {
+            return new Diagnostics() {
+                @Override
+                public void warn(String message) {
+                }
+
+                @Override
+                public void debug(String message) {
+                }
+            };
+        }
+    }
+
+    public void setDiagnostics(Diagnostics diagnostics) {
+        this.diagnostics = diagnostics == null ? Diagnostics.noop() : diagnostics;
     }
 
     // ---------------------------------------------------------------- 入库
@@ -296,6 +389,26 @@ public final class ModSession {
     /** 上次配对失败的原因（成功时为空串）。 */
     public String lastPairError() {
         return lastPairError;
+    }
+
+    /** 连续失败轮数（成功一轮后清零）。 */
+    public int consecutiveFailures() {
+        return consecutiveFailures.get();
+    }
+
+    /** 本次运行累计失败轮数。 */
+    public long totalFailures() {
+        return totalFailures.get();
+    }
+
+    /** 被日志限流抑制掉的失败条数。 */
+    public long suppressedFailures() {
+        return suppressedFailures.get();
+    }
+
+    /** 最后一次失败的错误摘要（成功刷新后仍保留，方便 /stockup status 排查）。 */
+    public String lastError() {
+        return lastError;
     }
 
     public IngestOutcome lastOutcome() {

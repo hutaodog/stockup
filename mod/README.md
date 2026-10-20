@@ -64,13 +64,27 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
 * `GET  /api/health` → `{ok, version}`
 * `POST /api/v1/pair` `{code, playerUuid, playerName}` → `{ok, bound, playerName}`（404 时 `{ok:false,error}`）
 
+### 响应侧的宽容约定（1.0.1 起）
+
+冻结契约只固定了**字段名**，没固定**类型**，所以模组对响应是宽容的、对请求仍是逐字严格的：
+
+* `generatedAt`：**ISO 8601 字符串**（`"2026-10-20T12:24:20.064Z"`）、数字、数字字符串都吃；解析不了按 `0`，打一条 debug，**绝不抛异常**。
+* `tasks[]` 里 `need/prepared/delivered/confirmed/box/stack/item` 数字或数字字符串均可；`done` 缺省 false；`nameZh` 允许缺失（回退 `materialId`）。
+* `tasks` 缺失 / 不是数组 → 当空列表；单条任务坏数据（缺 `materialId`）→ 跳过这一条，不影响其它任务。
+* 任何刷新异常都**不会打死桥接线程**：每轮每个阶段各自兜住 `Throwable`，失败只记一条限流 warn，下一轮照常重试。
+
+## 更新日志
+
+* **1.0.1** — 修两个实机 bug：① `generatedAt` 是 ISO 字符串导致 `tasks` 解析抛异常（任务永远为空）；② 一次异常把 `stockup-bridge` 线程打死、之后不再刷新。响应侧改为宽容解析 + 轮询全程 `try/catch(Throwable)` + 失败日志限流。
+* **1.0.0** — 备货 HUD、任意容器一键入库、心跳上报、可配置连接（`config/stockup.json`）、配对码绑定 `/stockup bind`。
+
 ## 构建与测试
 
 ```powershell
 $env:JAVA_HOME="C:\Program Files\Java\jdk-25"
 $env:GRADLE_USER_HOME="F:\gradle-home"; $env:TEMP="F:\tmp"; $env:TMP="F:\tmp"
-.\gradlew.bat build   # 出 build\libs\stockup-1.0.0.jar
-.\gradlew.bat test    # JUnit 5，契约用 com.sun.net.httpserver 真打桩
+.\gradlew.bat build   # 出 build\libs\stockup-1.0.1.jar
+.\gradlew.bat test    # JUnit 5（94 例），契约用 com.sun.net.httpserver 真打桩
 ```
 
 ## License

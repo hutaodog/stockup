@@ -1,0 +1,17 @@
+﻿import Database from "better-sqlite3";
+const db=new Database("F:/xiangmu/mod/web/data/checklist.db",{readonly:true});
+const all=(s,...a)=>db.prepare(s).all(...a);
+console.log("=== 当前项目 ===");
+for(const p of all("SELECT id,file_name,is_current,material_count FROM project ORDER BY id")) console.log("  id=%d current=%d %s (%d 种)", p.id, p.is_current, p.file_name, p.material_count ?? 0);
+console.log("\n=== 成员（谁登录过）===");
+for(const m of all("SELECT uuid,name,role,last_seen FROM member")) console.log("  %s  %s  role=%s  last=%s", m.uuid, m.name, m.role, m.last_seen);
+console.log("\n=== 模组 handshake 上报过的客户端 UUID（meta 表）===");
+for(const m of all("SELECT key,value FROM meta WHERE key LIKE 'client:%'")) console.log("  %s => %s", m.key.replace('client:',''), m.value);
+console.log("\n=== 认领行（按玩家聚合，当前项目）===");
+const cur=all("SELECT id FROM project WHERE is_current=1")[0]?.id;
+for(const r of all("SELECT player_uuid,player_name,COUNT(*) c,SUM(amount) amt,SUM(delivered) d FROM claim WHERE project_id=? GROUP BY player_uuid,player_name",cur)) console.log("  project=%d  %s  %s  任务=%d 需求量=%d 已入库=%d", cur, r.player_uuid, r.player_name, r.c, r.amt, r.d);
+console.log("\n=== 该玩家的前 3 条认领明细 ===");
+for(const r of all("SELECT material_id,amount,delivered,confirmed FROM claim WHERE project_id=? ORDER BY id DESC LIMIT 3",cur)) console.log("  %s amount=%d delivered=%d confirmed=%d", r.material_id, r.amount, r.delivered, r.confirmed);
+console.log("\n=== 容器入库台账（ingest_log）===");
+for(const r of all("SELECT * FROM ingest_log ORDER BY rowid DESC LIMIT 3")) console.log("  " + JSON.stringify(r).slice(0,200));
+db.close();

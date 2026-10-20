@@ -113,9 +113,17 @@ class BridgeContractTest {
         assertEquals(62L, first.item());
         assertFalse(first.done(), "缺 12094，未完成");
 
-        // 响应少字段 → 直接抛（契约字段逐个校验）
+        // 响应侧从 1.0.1 起是"宽容"的（冻结契约没规定类型，真实服务端会发 ISO 字符串）：
+        // 少字段不再抛，缺的数字按 0、缺 materialId 的条目被跳过。请求侧仍然逐字严格，见上面的 keySet 断言。
         stub.setTasksJson("{\"generatedAt\":1,\"tasks\":[{\"materialId\":\"x\"}]}");
-        assertThrows(Json.JsonException.class, () -> client.fetchTasks(UUID));
+        Contract.TasksResp lenient = client.fetchTasks(UUID);
+        assertEquals(1, lenient.tasks().size());
+        assertEquals("x", lenient.tasks().get(0).materialId());
+        assertEquals(0L, lenient.tasks().get(0).need());
+
+        // 请求体字段名一个都不能少（这条永远不放松）
+        assertEquals(Set.of("playerUuid", "playerName", "mcVersion", "modVersion"),
+                new Contract.HandshakeReq(UUID, "zxdnb", "26.2", "1.0.1").toJson().keySet());
     }
 
     @Test

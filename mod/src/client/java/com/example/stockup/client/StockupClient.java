@@ -61,7 +61,7 @@ public class StockupClient implements ClientModInitializer {
     public static final String MOD_ID = "stockup";
     /** 目标 MC 版本（任务书 §5：视频里是 26.1.2，按用户当前版本 26.2 做）。 */
     public static final String MC_VERSION = "26.2";
-    public static final String MOD_VERSION = "1.0.0";
+    public static final String MOD_VERSION = "1.0.1";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
@@ -247,6 +247,18 @@ public class StockupClient implements ClientModInitializer {
             });
             session = new ModSession(client, outbox, worker, System::currentTimeMillis,
                     mc.player.getUUID().toString(), mc.player.getName().getString(), MC_VERSION, MOD_VERSION);
+            // 修 Bug 2 的日志出口：核心层限流后只在这里吐 warn/debug，且异常永远不会打死桥接线程
+            session.setDiagnostics(new ModSession.Diagnostics() {
+                @Override
+                public void warn(String message) {
+                    LOGGER.warn(message);
+                }
+
+                @Override
+                public void debug(String message) {
+                    LOGGER.debug(message);
+                }
+            });
             LOGGER.info("[stockup] 会话建立：{} ({})", mc.player.getName().getString(), mc.player.getUUID());
         }
         return session;

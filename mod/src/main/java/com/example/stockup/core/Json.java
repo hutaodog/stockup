@@ -427,6 +427,39 @@ public final class Json {
         return v instanceof Number n ? n.longValue() : fallback;
     }
 
+    /**
+     * 宽容取数字：Number 直接用；数字字符串（{@code "1760"}）也认；其余返回 fallback。
+     * 响应侧用它（真实服务端偶尔把数字发成字符串），请求侧仍用严格的 {@link #num}。
+     */
+    public static long numLenient(Map<String, Object> o, String key, long fallback) {
+        return numLenient(o.get(key), fallback);
+    }
+
+    public static long numLenient(Object value, long fallback) {
+        if (value instanceof Number n) {
+            return n.longValue();
+        }
+        if (value instanceof Boolean b) {
+            return b.booleanValue() ? 1L : 0L;
+        }
+        if (value instanceof String s) {
+            String text = s.trim();
+            if (text.isEmpty()) {
+                return fallback;
+            }
+            try {
+                return Long.parseLong(text);
+            } catch (NumberFormatException ignored) {
+                try {
+                    return (long) Double.parseDouble(text);
+                } catch (NumberFormatException ignored2) {
+                    return fallback;
+                }
+            }
+        }
+        return fallback;
+    }
+
     /** 契约字段：必须存在且是数组。 */
     public static List<Object> arr(Map<String, Object> o, String key) {
         Object v = o.get(key);

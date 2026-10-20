@@ -1,0 +1,17 @@
+﻿import Database from "better-sqlite3";
+const db=new Database("F:/xiangmu/mod/web/data/checklist.db",{readonly:true});
+const cols=(t)=>db.prepare(`PRAGMA table_info(${t})`).all().map(c=>c.name).join(', ');
+for(const t of ["project","claim","member","session","meta","ingest_log","container_count"]) console.log(t+": "+cols(t));
+console.log("\n=== 项目 ===");
+for(const p of db.prepare("SELECT * FROM project ORDER BY id").all()) console.log("  id=%d current=%d %s  multiplier=%s", p.id, p.is_current, p.file_name, p.multiplier);
+const cur = db.prepare("SELECT id,file_name FROM project WHERE is_current=1").get();
+console.log("\n当前项目:", cur?.id, cur?.file_name);
+console.log("\n=== 成员 ===");
+for(const m of db.prepare("SELECT * FROM member").all()) console.log("  uuid=%s name=%s role=%s last=%s", m.uuid, m.name, m.role, m.last_seen);
+console.log("\n=== 模组 handshake 的 UUID（meta.client:*）===");
+for(const m of db.prepare("SELECT key,value FROM meta WHERE key LIKE 'client:%'").all()) console.log("  " + m.key + " => " + m.value);
+console.log("\n=== 认领聚合（当前项目）===");
+for(const r of db.prepare("SELECT player_uuid,player_name,COUNT(*) c,SUM(amount) amt FROM claim WHERE project_id=? GROUP BY player_uuid,player_name").all(cur?.id)) console.log("  %s | %s | 任务=%d 需求=%d", r.player_uuid, r.player_name, r.c, r.amt);
+console.log("\n=== 所有项目的认领分布 ===");
+for(const r of db.prepare("SELECT project_id,player_uuid,player_name,COUNT(*) c FROM claim GROUP BY project_id,player_uuid ORDER BY project_id").all()) console.log("  项目%d  %s | %s | %d 条", r.project_id, r.player_uuid, r.player_name, r.c);
+db.close();

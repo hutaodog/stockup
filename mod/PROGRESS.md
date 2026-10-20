@@ -52,3 +52,19 @@
 33. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL in 17s`，`build\libs\stockup-1.0.0.jar` **119,834 B**；`.\gradlew.bat test` → `tests=84 failures=0 errors=0 skipped=0`。
 34. **反向验证（本轮）**：把 `Contract.PATH_PAIR` 改成 `/api/v1/pairX` → 复跑 `gradlew test`：`PairContractTest` **5 条变红**（含 `expected: </api/v1/pair> but was: </api/v1/pairX>`、404 提示退化成 `配对失败：HTTP 404`、pairAsync 文案变错），改回后 build+test 双双 `BUILD SUCCESSFUL`。
 35. **文档**：`mod\README.md` 补了功能介绍、配置文件模板与优先级说明、命令表、6 个端点契约表、构建/测试命令；配置文件自身的 `_comment` 字段也写了同样的说明（任务书要求的"注释性说明写在 README/PROGRESS"）。
+
+---
+
+## 第三轮：实机 bug 修复 → **1.0.1**
+
+36. **Bug 1（致命）：`generatedAt` 类型不匹配，任务永远为空**。真实服务端发的是 ISO 8601 **字符串** `"2026-10-20T12:24:20.064Z"`，我按数字解析 → `JsonException: 契约字段 generatedAt 缺失或不是数字: String=…` → `fetchTasks()` 抛异常 → HUD 永远是空的。
+    **根因定性**：冻结契约只写了字段名、**没规定类型**，所以模组这边必须宽容，不能拿自己假设的类型去卡服务端。
+    **修法**：新增 `core/Timestamps.java`（数字 / 纯数字字符串 / ISO 8601 带 `Z` / 带偏移 / 无时区按 UTC 全都吃，解析不了返回 0，**绝不抛**）；`Contract.TasksResp.fromJson` 改用它，`tasks` 缺失或不是数组 → 空列表，单条坏数据 → 跳过该条不拖垮整轮；`TaskDto` 的数字字段改用 `Json.numLenient`（数字字符串也认，如 `"3520"`），`done` 用 `boolOr`，只有 `materialId` 缺失才丢这一条。解析不出时间戳时打一条 **debug**（不是 warn），任务照常显示。
+    **实测核对过的真实负载**（6 条，逐字段核：`materialId` 带 `minecraft:` 前缀、`nameZh` 是中文 UTF-8、`need/prepared/delivered/confirmed/box/stack/item` 是数字、`done` 是布尔）：
+    `{"generatedAt":"2026-10-20T12:24:20.064Z","tasks":[{"materialId":"minecraft:dirt","nameZh":"泥土","need":1760,…,"box":1,"stack":0,"item":32,"done":false},{"materialId":"minecraft:stone","nameZh":"石头","need":3520,…,"box":2,"stack":1,"item":0},…,{"materialId":"minecraft:torch","nameZh":"火把","need":64,…,"done":true}]}`
+37. **Bug 2（更隐蔽）：一次异常把桥接线程打死**。日志 `Uncaught exception in thread stockup-bridge` —— 异常从 `ModSession.tick()` 的 lambda 里逃出去，线程终止，之后 HUD 再也不刷新。
+    **修法**：`ModSession.tick()` 里 ① 提交任务本身 `try/catch(Throwable)`；② 拆出 `guardedRound(beat)`，**补发队列 / handshake / tasks 三个阶段各自 try/catch(Throwable)**；③ 失败只记一条 **限流** warn（连续失败第 1 次 + 之后每第 20 次才记，其余计入 `suppressedFailures`），并把失败原因写进 `lastError` / `status`；④ 一轮成功即清零计数。异常再也不会逃出 `Runnable`，所以线程活着、下一轮照常刷新、下一次成功刷新能把 HUD 正常填上（验收第 ④ 条就是用真 `ExecutorService` 单线程 + 坏负载 → 好负载 跑出来的）。日志出口抽成 `ModSession.Diagnostics`（客户端注入 SLF4J，测试注入收集器）。
+38. **一个断言按需求改了，理由写在这里**：`BridgeContractTest` 原来断言"响应少字段就抛 `JsonException`"。这在 1.0.1 里与新需求冲突（响应侧必须宽容），所以改成断言宽容行为（缺的数字按 0、缺 `materialId` 的条目被跳过），**同时在同一用例里保留了请求侧 keySet 的逐字严格断言**（`{playerUuid,playerName,mcVersion,modVersion}` 一个不多一个不少）。请求侧契约严格性没有任何放松，5 个老端点 + pair 的 keySet 断言全在 `BridgeContractTest` / `PairContractTest` 里。
+39. **新增用例 10 个（84 → 94）`RealPayloadTest`**：① ISO 字符串真实负载 → 6 条任务（含中文名、box/stack/item 换算、`generatedAt` 换算成 `1792499060064` 硬编码值，不用实现同一套 API 自证）；② 数字老负载向后兼容；③ 垃圾字符串 → `generatedAt=0` 且任务照常解析；④ **坏负载之后好负载能用真线程解析出 6 条**（线程没死）；⑤ 时间戳各种形态（数字/数字字符串/带偏移/无时区/null/空串/Map）；⑥ `tasks[]` 字段形态（数字字符串、缺 `materialId` 的坏条目被跳过）；⑦ `tasks` 缺失/不是数组/空对象 → 空列表；⑧ warn 限流（5 连败只记 1 条、抑制 4 条、成功后清零）；⑨ 未解析时间戳走 debug；⑩ ISO 与 `Instant` 自洽。
+40. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL in 14s`，产物 **`build\libs\stockup-1.0.1.jar`（125,168 B）**，jar 内 `fabric.mod.json` 的 `"version": "1.0.1"`，无 1.0.0 残留（旧的 `stockup-1.0.0*.jar` 已删）；`.\gradlew.bat test --rerun-tasks` → `BUILD SUCCESSFUL`，**tests=94 failures=0 errors=0 skipped=0**。版本号：`gradle.properties` 的 `version=1.0.1`，`StockupClient.MOD_VERSION="1.0.1"`（handshake 上报的 modVersion 也跟着变）。
+41. **反向验证（1.0.1）**：把 `TasksResp.fromJson` 里的 `Timestamps.parseEpochMillis(...)` 换回严格的 `Json.num(...)` → 复跑 `gradlew test`：**①③④ 全红**（外加限流、debug、tasks 缺失共 7 条红），而 **② 数字老负载仍然绿** —— 正是预期签名（证明用例精确咬住"宽容"这一行为，不是随便什么改动都会红）。改回后 build+test 双双绿。
