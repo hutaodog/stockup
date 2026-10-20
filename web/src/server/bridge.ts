@@ -171,8 +171,7 @@ export interface IngestResult {
 }
 
 /** 把 material 表的累计列从 claim 表推导出来（一条 SQL，不做读改写）。 */
-export function syncMaterialAggregates (db: Db, projectId: number): void {
-  db.prepare(
+export function syncMaterialAggregates (db: Db, projectId: number): void {  db.prepare(
     `UPDATE material
         SET delivered = COALESCE((SELECT SUM(c.delivered) FROM claim c
                                    WHERE c.project_id = material.project_id AND c.material_id = material.material_id), 0),
@@ -281,4 +280,22 @@ export function claimsView (db: Db, projectId: number, playerUuid?: string) {
 
 export function lastIngestAt (db: Db, playerUuid: string): string | null {
   return getMeta(db, `client:${playerUuid}`)
+}
+
+/**
+ * 存量数据归一（启动时跑一次，P21）：
+ * 老版本没有"按认领量封顶"，库里可能有 `delivered > amount` 的脏行（现场那个 sand 就是 576/314）。
+ * 这里把它们压到 amount 并按新口径重算 confirmed，再同步 material 聚合 —— 验收方不用手工改库。
+ */
+export function normalizeClaimDelivered (db: Db): number {
+  const dirty = db.prepare('SELECT id, project_id FROM claim WHERE delivered > amount').all() as Array<{ id: number; project_id: number }>
+  if (dirty.length === 0) return 0
+  const projects = [...new Set(dirty.map((r) => r.project_id))]
+  const tx = db.transaction(() => {
+    // SET 右值按更新前的行取值：confirmed 拿到的是 MIN(旧 delivered, amount) = amount
+    db.prepare('UPDATE claim SET delivered = MIN(delivered, amount), confirmed = MIN(delivered, amount) WHERE delivered > amount').run()
+    for (const pid of projects) syncMaterialAggregates(db, pid)
+  })
+  tx()
+  return dirty.length
 }

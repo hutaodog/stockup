@@ -110,8 +110,8 @@ export class ApiClient {
 
 /* ————————————————— 启动真服务 ————————————————— */
 
-export async function startTestServer (env: Record<string, string> = {}): Promise<TestServer> {
-  const dataDir = mkdtempSync(join(tmpdir(), 'dsh-web-test-'))
+export async function startTestServer (env: Record<string, string> = {}, reuse?: { dataDir: string }): Promise<TestServer> {
+  const dataDir = reuse?.dataDir ?? mkdtempSync(join(tmpdir(), 'dsh-web-test-'))
   const child = spawn(process.execPath, [tsxCli(), join(process.cwd(), 'src', 'server', 'index.ts')], {
     cwd: process.cwd(),
     env: {
@@ -138,7 +138,9 @@ export async function startTestServer (env: Record<string, string> = {}): Promis
       reject(new Error(`服务 30 秒内没起来\nstdout:\n${stdout}\nstderr:\n${stderr}`))
     }, 30_000)
     const check = (): void => {
-      const m = /服务已启动 (http:\/\/127\.0\.0\.1:\d+)/.exec(stdout)
+      // 必须等到整行（URL 后面紧跟「（监听 …）」）：stdout 分块时可能把端口号截成半截，
+      // 半截端口会变成 bad port 让 fetch 直接失败。
+      const m = /服务已启动 (http:\/\/127\.0\.0\.1:\d+)（/.exec(stdout)
       if (m) {
         clearTimeout(timer)
         resolvePromise(m[1])
@@ -177,7 +179,7 @@ export async function startTestServer (env: Record<string, string> = {}): Promis
         }, 3000)
       })
       try {
-        rmSync(dataDir, { recursive: true, force: true })
+        if (!reuse) rmSync(dataDir, { recursive: true, force: true })
       } catch {
         /* 清理失败不影响测试结论 */
       }

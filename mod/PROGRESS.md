@@ -68,3 +68,15 @@
 39. **新增用例 10 个（84 → 94）`RealPayloadTest`**：① ISO 字符串真实负载 → 6 条任务（含中文名、box/stack/item 换算、`generatedAt` 换算成 `1792499060064` 硬编码值，不用实现同一套 API 自证）；② 数字老负载向后兼容；③ 垃圾字符串 → `generatedAt=0` 且任务照常解析；④ **坏负载之后好负载能用真线程解析出 6 条**（线程没死）；⑤ 时间戳各种形态（数字/数字字符串/带偏移/无时区/null/空串/Map）；⑥ `tasks[]` 字段形态（数字字符串、缺 `materialId` 的坏条目被跳过）；⑦ `tasks` 缺失/不是数组/空对象 → 空列表；⑧ warn 限流（5 连败只记 1 条、抑制 4 条、成功后清零）；⑨ 未解析时间戳走 debug；⑩ ISO 与 `Instant` 自洽。
 40. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL in 14s`，产物 **`build\libs\stockup-1.0.1.jar`（125,168 B）**，jar 内 `fabric.mod.json` 的 `"version": "1.0.1"`，无 1.0.0 残留（旧的 `stockup-1.0.0*.jar` 已删）；`.\gradlew.bat test --rerun-tasks` → `BUILD SUCCESSFUL`，**tests=94 failures=0 errors=0 skipped=0**。版本号：`gradle.properties` 的 `version=1.0.1`，`StockupClient.MOD_VERSION="1.0.1"`（handshake 上报的 modVersion 也跟着变）。
 41. **反向验证（1.0.1）**：把 `TasksResp.fromJson` 里的 `Timestamps.parseEpochMillis(...)` 换回严格的 `Json.num(...)` → 复跑 `gradlew test`：**①③④ 全红**（外加限流、debug、tasks 缺失共 7 条红），而 **② 数字老负载仍然绿** —— 正是预期签名（证明用例精确咬住"宽容"这一行为，不是随便什么改动都会红）。改回后 build+test 双双绿。
+
+---
+
+## 第四轮：HUD 完成行显示口径 → **1.0.2**
+
+42. **问题**：玩家入库 576 个沙子（认领量 314），HUD 行变绿后显示 **`网站已确认 0 / 314` + `✓ 已完成`**，玩家以为"入库量是 0"。
+    **根因**：`HudModel.Row.line2()` 在完成行改用 `confirmed` 当主显示，而 `confirmed` 是服务端"双端一致"的概念（≈ `min(已备, 已入库, 认领量)`），玩家没报"已备"时**恒为 0** —— 显示字段选错了，不是数据错了。
+43. **改法**：① 完成行第二行**统一显示 `已有 {delivered} / {need}`**（与未完成行同一个口径），不再用 confirmed；② `confirmed < need` 时在行尾追加一小段**暗黄**小字「（网页待确认）」（`HudModel.HINT_PENDING_CONFIRM`，MC 侧 `StockupHud` 用 `0xCCE8C24D` 画在第二行右边），`confirmed >= need` 不显示；③ 完成判定仍是 `t.done() || StackMath.isComplete(need, delivered)`（与网页端统一的 `delivered >= need`），排序/计数不变；④ 显示值做 clamp：`delivered > need`（服务端封顶前的历史数据）时显示 `min(delivered, need)`，不再出现 `576 / 314`（模型里仍保留 `delivered()` 原始值，不篡改服务端数据，另给 `displayedDelivered()`）；⑤ `confirmed` 信息没丢，挪到 `/stockup status` 新增的第 6 行「进度」里（`HudModel.progressSummary()` → `3 完成 / 24 总，已入库 812，其中 2 条待网页确认（已确认 512）`）。
+44. **新增用例 6 个（94 → 100，`HudModelTest` 7 → 13）**：① 完成行文案 `已有 314 / 314`（不是"网站已确认 0"）；② `confirmed=0 且 delivered>=need` 时只多一个「（网页待确认）」，第二行文本、右侧 `✓ 已完成`、缺数 0 都正常；③ `delivered=576 / need=314` → 显示 `已有 314 / 314`（clamp，且第二行不含 576）；④ `confirmed >= need`（含 `confirmed > need`）→ 不显示待确认；⑤ 未完成行不加提示（走"缺 z"语义）；⑥ 进度摘要保留 confirmed 信息 + 空面板返回「还没有任务」。另外 `StockupCommandTest` 的 status 断言从 5 行改 6 行（新增进度行断言，不是放松）。
+45. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL`，产物 **`build\libs\stockup-1.0.2.jar`（126,317 B）**，jar 内 `fabric.mod.json` `"version": "1.0.2"`、`StockupClient.class` 含 `1.0.2` 不含 `1.0.1`、`HudModel.class` 里「网站已确认」已消失、「网页待确认」在，测试类 0；旧的 `stockup-1.0.1*.jar` 已删。`.\gradlew.bat test --rerun-tasks` → **tests=100 failures=0 errors=0 skipped=0**。
+46. **反向验证（1.0.2）**：把 `line2()` 改回"完成行用 confirmed"的老写法 → 复跑：**1.0.2-①②④ 与「行文案」用例共 4 条变红**，报错正是用户看到的那个现象 `expected: <已有 314 / 314> but was: <网站已确认 0 / 314>`；改回后 build+test 双双绿。
+

@@ -6,7 +6,12 @@ import { execFileSync } from 'node:child_process'
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:8787'
 const WEB = 'F:\\xiangmu\\mod\\web'
-const JAR = 'F:\\xiangmu\\mod\\mod\\build\\libs\\stockup-1.0.0.jar'
+// 自动取最新的非 sources jar（版本会随修复递增，不能写死）
+const LIBS = 'F:\\xiangmu\\mod\\mod\\build\\libs'
+const JAR = fs.readdirSync(LIBS)
+  .filter((n) => n.startsWith('stockup-') && n.endsWith('.jar') && !n.includes('sources'))
+  .map((n) => path.join(LIBS, n))
+  .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]
 const OUT = 'F:\\tmp\\pairtest'
 const token = fs.readFileSync(path.join(WEB, 'data', 'bridge-token.txt'), 'utf8').trim()
 

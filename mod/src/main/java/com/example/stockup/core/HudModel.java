@@ -51,9 +51,7 @@ public final class HudModel {
          * 这种让人以为"入库量是 0"的怪行。现在只显示玩家真正关心的入库量。
          */
         public String line2() {
-            return done
-                    ? "网站已确认 " + confirmed + " / " + need
-                    : "已有 " + displayedDelivered() + " / " + need;
+            return "已有 " + displayedDelivered() + " / " + need;
         }
 
         /** 完成行且 {@code confirmed < need} → 行尾加「（网页待确认）」小字。 */

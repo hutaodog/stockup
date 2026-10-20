@@ -567,10 +567,16 @@ export function findLatestClaimAnyProject (db: Db, materialId: string, playerUui
     .get(materialId, playerUuid) as ClaimRow | undefined
 }
 
+/**
+ * 刷新某条认领行的 confirmed（P21）：**已入库即确认**。
+ * 原来 `MIN(prepared, delivered, amount)` 依赖模组上报 prepared，但模组从不上报 → confirmed 恒 0
+ * → 游戏内 HUD 每条完成任务都挂一句"网页待确认"，纯噪音。
+ * 现在 confirmed = MIN(delivered, amount)；`prepared`（已备）退化为独立的信息字段。
+ */
 export function refreshConfirmed (db: Db, claimId: number): void {
   db.prepare(
     `UPDATE claim
-        SET confirmed = MIN(prepared, delivered, amount)
+        SET confirmed = MIN(delivered, amount)
       WHERE id = ?`
   ).run(claimId)
 }

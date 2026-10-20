@@ -46,11 +46,11 @@ curl.exe -s http://127.0.0.1:8787/api/health
     "materialId": "minecraft:white_stained_glass", // 方块命名空间 ID
     "nameZh": "白色染色玻璃",                       // 中文名（映射缺则回英文 ID）
     "need": 2510,        // 该玩家对这个材料的认领量（HUD 右分母）
-    "prepared": 292,     // 模组端 POST /prepare 上报的"已有"
-    "delivered": 2510,   // 入库增量累计
-    "confirmed": 2510,   // min(prepared, delivered, need) —— 双端一致才确认
+    "prepared": 292,     // 模组端 POST /prepare 上报的"已有"（**信息字段**，不参与完成判定）
+    "delivered": 2510,   // 入库累计，**按 need 封顶**（delivered ≤ need 恒成立）
+    "confirmed": 2510,   // = min(delivered, need) —— 已入库即确认（P21）；等于 delivered
     "box": 1, "stack": 12, "item": 14, // need 的 盒/组/个 换算（1盒=27组=1728个）
-    "done": true         // confirmed >= need
+    "done": true         // **delivered >= need**（P20，与网页进度同一口径）
   }]
 }
 ```
@@ -81,7 +81,9 @@ curl.exe -s http://127.0.0.1:8787/api/health
   - 按 `(playerUuid, dimension, containerPos, materialId)` 记**历史最大已计数**（这个台账跨项目共用，符合"容器是物理的"直觉），只把 `count - max_count > 0` 的增量计入 `delivered`；容器内容变少不倒退（`accepted = 0`）。
   - 模拟箱子两半坐标会当成两个容器分别计数。
   - 同 `clientSeq` 重投 → **原样返回首次结果**，不重复计数（`ingest_log` 表）。
-  - 入库后 `confirmed` 立即按 `min(prepared, delivered, need)` 重算；被写到的项目都会同步 `material` 表的 `delivered/confirmed` 聚合。
+  - 入库后 `confirmed` 立即按 `min(delivered, amount)` 重算（**已入库即确认**，P21）；被写到的项目都会同步 `material` 表的 `delivered/confirmed` 聚合。
+  - **`claim.delivered` 按认领量封顶**：`delivered = MIN(delivered + 增量, amount)`。容器里多出来的部分不丢 —— 仍如实记在 `container_count.max_count` 台账里，只是不计入"认领完成量"。这样 `delivered ≤ amount` 恒成立，网页与游戏内数字一致。
+  - 启动时会把历史脏数据（老版本留下的 `delivered > amount`）压回到 `amount` 并重算 `confirmed` 与物料聚合，不需要手工改库。
 
 ### 1.5 `POST /api/v1/prepare` — 上报"已备"（需 token）
 - 入参：`{ playerUuid: string, materialId: string, prepared: number }`
@@ -231,25 +233,28 @@ curl.exe -s http://127.0.0.1:8787/api/console/projects/1/materials   # 拿 mater
   "cap": 2510,           // 可认领上限（允许超领时 = prepared × 2）
   "taken": 2510,         // 已认领/已派发
   "remaining": 0,        // 可认领 = cap - taken
-  "delivered": 128,      // 已入库（增量累计）
-  "confirmed": 82,       // 双端确认数
+  "delivered": 82,       // 已入库（≤ 上限；按认领量封顶后累计）
+  "confirmed": 82,       // = min(delivered, 上限)（已入库即确认；信息字段）
   "box": 1, "stack": 12, "item": 14,  // prepared 的 盒/组/个
-  "percent": 3.3,        // confirmed / prepared × 100
+  "percent": 3.3,        // **已入库 / cap × 100**（P20：进度口径）
+  "confirmedPercent": 3.3, // 双端确认 / cap × 100（信息字段，新增；不参与完成判定）
   "claimers": ["zxdnb"], // 派发人昵称数组（空 = 未派发）
-  "status": "idle"       // idle 未派发 / active 进行中 / done 已完成
+  "status": "idle"       // idle 未派发 / active 进行中 / done 已完成（delivered >= cap）
 }
 ```
 
 `/api/console/projects/:id/progress` 的 `cards`（进度页 4 张卡）：
 ```jsonc
 {
-  "overall":    { "percent": 0,  "confirmed": 0, "prepared": 235951, "delivered": 0 },
+  "overall":    { "percent": 0,  "delivered": 0, "cap": 235951, "prepared": 235951, "confirmed": 0 },
   "dispatched": { "percent": 70, "taken": 164783, "prepared": 235951 },
-  "delivered":  { "count": 128,  "prepared": 235951 },
+  "delivered":  { "count": 128,  "prepared": 235951, "confirmed": 0 },
   "kinds":      { "total": 113,  "tasks": 25, "multiplier": 1.25, "doneKinds": 0, "players": 2 }
 }
 ```
-`categories`：`[{ category, kinds, demand, prepared, taken, confirmed, percent }]`，6 大类取值为 `木材 / 建筑方块 / 玻璃与染色 / 自然材料 / 红石与功能 / 其他`。
+`overall.percent` = **已入库 / 备货量**（P20）；`confirmed` 只是信息字段。
+`categories`：`[{ category, kinds, demand, prepared, cap, taken, delivered, confirmed, percent, confirmedPercent }]`，`percent` = delivered/cap；6 大类取值为 `木材 / 建筑方块 / 玻璃与染色 / 自然材料 / 红石与功能 / 其他`。
+`totals` 里同样给了 `cap` 与 `confirmedPercent`（新增字段，既有字段一律保留）。
 `automation`：`{ status, statusText, clientConnected, note, bridge }`（对应截图里的「自动化执行 · 假人/Mod 心跳」卡片）。
 
 ---

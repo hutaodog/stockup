@@ -37,8 +37,13 @@
 - P18 微软登录用 OAuth2 **device code**（不需要回调地址/证书）。base URL 可用 `MS_LOGIN_BASE`/`MS_XBL_BASE`/`MS_XSTS_BASE`/`MS_PROFILE_BASE` 覆盖，默认官方端点 —— **只为让端到端测试在本地起一个假微软跑完整链路**，生产不要设。没配 `MS_CLIENT_ID` → `501 ms_not_configured` + 中文配置步骤文案。
 - P19 `HOST`/`PORT` 环境变量，默认 `127.0.0.1:8787`；`HOST=0.0.0.0` 打印醒目警告。反代样例 `deploy\nginx.conf.example`。
 
-## 执行日志（每完成一步追一行）
+### 完成口径统一（用户实机测试反馈）
+- P20 **完成口径 = 已入库**：`tasks.done` 改成 `delivered >= amount`；材料行 / 分类 / 卡片 / 抽屉的进度一律 `已入库 / 可认领上限(cap)`（`percent`），新增 `confirmedPercent` 作信息字段，**`confirmed` 不再参与任何完成判定**。原因：游戏内 HUD 用 `delivered >= need`，网页却用 `confirmed/prepared`，玩家没报"已备"时两边结论相反（HUD 打勾、网页 0%）。
+- P21 **`confirmed = MIN(delivered, amount)`**（已入库即确认）。原式 `MIN(prepared, delivered, amount)` 依赖模组上报 `prepared`，但模组**从不上报**（只发 handshake/ingest/tasks）→ `confirmed` 恒 0 → HUD 每条完成任务都挂"网页待确认"的噪音。`prepared`（已备）退化为纯信息字段，仍可上报/展示。
+- P22 **`claim.delivered` 按认领量封顶**：`delivered = MIN(delivered + 增量, amount)`；容器里多出来的部分**不丢**，仍如实记在 `container_count.max_count` 台账，只是不计入认领完成量。于是 `delivered <= amount` 恒成立、两端数字一致。
+- P23 **存量脏数据启动即归一**：`startServer` 里跑 `UPDATE claim SET delivered = MIN(delivered, amount), confirmed = MIN(delivered, amount) WHERE delivered > amount` + 对涉及项目 `syncMaterialAggregates`（导出 `normalizeClaimDelivered`，启动日志打印修了几条）。验收方不用手工改库。
 
+## 执行日志（每完成一步追一行）
 - [E1] 环境实测：`node -v` = v22.21.0（`F:\New Folder\node.exe`）、`npm -v` = 10.9.4、registry 已是 `https://registry.npmmirror.com/`。C 盘 0.16GB 的对策已落到每条命令：`npm_config_cache=F:\npm-cache`、`TEMP=TMP=F:\tmp`。
 - [E2] 已建 `F:\xiangmu\mod\web\` 并先写本文件前 10 行（怎么理解 / 什么顺序 / 最大风险），再动代码。
 - [E3] **坑（与任务书不同，实测）**：`npm install` 装 better-sqlite3 时，prebuild-install 去 GitHub releases 拉预编译包失败（本机 GitHub 走失效代理），回落 node-gyp → `Could not find any Visual Studio installation to use` → 整个 install 回滚。**解法**：`npm install --ignore-scripts`（159 包 11 秒）后，从 npmmirror 二进制镜像手动取预编译包：
@@ -85,6 +90,16 @@
 - [E28] README 加**警告级**说明：nginx 必须照 `deploy/nginx.conf.example` 带 `X-Forwarded-For`，否则 `/api/v1/projects` 与 `/api/v1/claims` 会对公网匿名开放（"本机直连免登录"那一档就是靠"回环地址 + 没有 XFF"识别的）。`API.md` §1.3/§1.4 同步写清新定位规则与 `projectId` 字段。
 - [E29] 交付状态：`web\data\` 又重置为干净状态（1 个项目、0 认领、0 用户），服务在 `http://127.0.0.1:8787` 运行；**第一个登录的人即管理员**。
 - [E30] **口径定案（管理者问的 tasks 归属）**：`GET /api/v1/tasks` 改成**只回当前项目**里该玩家的认领行。理由：视频里 HUD 的语义是"**当前这栋楼**要备的货"（左上角那份清单是对着眼前这个投影干活的），把别的项目的旧任务也塞进来会让 `need/delivered` 变成毫不相干的数字；而且切项目后旧任务仍出现，玩家会以为"这个项目也有这个活"。代价：玩家在旧项目里未完成的认领，切到新项目后 HUD 不再提醒 —— 但那些活本来就该等切回那个项目再做。冻结字段一个没改，只是结果集范围变了。补了用例「切项目后旧项目的任务不再出现（只回当前项目）」：u2 只在 A 有认领，当前项目 B 时 `tasks === []`，切回 A 又出现且 `delivered=5`。`npm test` **111 → 112 全绿**、`tsc` 0 error、`build` 通过。
+
+## 修口径 Bug：网页 0% 而游戏内已「✓ 已完成」（用户实机测试）
+
+- [E31] **现场**：`claim: sand amount=314 prepared=0 delivered=576 confirmed=0`；`material: sand demand=251 cap=314 taken=314 delivered=576`；容器台账 `sand @-101,103,259 max=576`。玩家点【开始入库】后 HUD 标绿「✓ 已完成」，网页每行仍是 `0 / 314`、0%。
+- [E32] **根因**：两端完成口径不一致 —— 游戏内看 `delivered >= need`（已成立），网页看 `confirmed / prepared`（`confirmed = MIN(prepared,…)`，而模组从不上报 `prepared` → 恒 0）。同一个"是否备齐"，两个端给出相反答案。
+- [E33] 改动（P20–P23）：`tasks.done` → `delivered >= amount`；`refreshConfirmed` → `MIN(delivered, amount)`；入库 `delivered = MIN(delivered + 增量, amount)`（容器台账不封顶）；材料/分类/项目级进度一律 `delivered / cap`；`MaterialView` 新增 `confirmedPercent`；前端材料卡片、列表行、进度页四卡与分类、抽屉「我的任务」、设置页摘要全部改成"已入库 X / 上限"，`confirmed` 只在 `> 0` 时以"网页已确认 X（Y%）"作次要提示。
+- [E34] 存量归一（P23）：启动日志会打印 `已归一 N 条入库数超过认领量的历史认领记录`；`tests/normalize.test.ts` 用**同一 data 目录重启两次**真验：造脏数据 655/393 → 重启后 `claim.delivered=393`、`confirmed=393`、`material` 聚合同步、接口 `percent=100 / status=done / confirmedPercent=100`。
+- [E35] 测试 **112 → 119 例 / 7 文件全绿（skipped 0）**；新增 P20 五条（认领 393 报 576 → delivered 封顶 393 / percent 100 / done true / confirmed=393；prepared=0 时 done 仍 true 且 confirmed 不再恒 0；50/393 → percent 12.7、done false；同容器重复与超量上报不再增长且台账记 999；tasks.done 与 percent 同源）＋ 归一 2 条。`npx tsc --noEmit` 0 error、`npm run build` 通过。
+- [E36] 顺手修了测试脚手架的偶发 flake：`startTestServer` 原来用 `/服务已启动 (http:\/\/127\.0\.0\.1:\d+)/` 抓端口，**stdout 分块**时可能抓到半截端口号（`bad port` 直接 fetch 失败）—— 现在要求整行匹配（URL 后面紧跟「（监听 …）」）。连跑两次 `npm test` 均 119/119，确认稳定。
+
 
 
 

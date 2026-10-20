@@ -29,7 +29,7 @@ import {
   updateProjectSettings,
   upsertMember
 } from './db.js'
-import { handshake, ingest, prepare, syncMaterialAggregates, tasksFor } from './bridge.js'
+import { handshake, ingest, normalizeClaimDelivered, prepare, syncMaterialAggregates, tasksFor } from './bridge.js'
 import {
   consumePairCode,
   destroySession,
@@ -738,6 +738,14 @@ export async function startServer (opts: {
     if (pruned) console.log(`[方块清单] 已清理过期的会话/配对码 ${pruned} 条`)
   } catch (err) {
     console.warn('[方块清单] 清理过期会话失败：', (err as Error).message)
+  }
+
+  // 存量脏数据归一：老版本没按认领量封顶，库里可能有 delivered > amount（P21）
+  try {
+    const fixed = normalizeClaimDelivered(app.db)
+    if (fixed) console.log(`[方块清单] 已归一 ${fixed} 条入库数超过认领量的历史认领记录`)
+  } catch (err) {
+    console.warn('[方块清单] 归一历史认领记录失败：', (err as Error).message)
   }
 
   const cfg = msConfigFromEnv()

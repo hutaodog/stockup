@@ -75,6 +75,7 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
 
 ## 更新日志
 
+* **1.0.2** — 修 HUD 显示口径：完成行第二行统一显示 `已有 {delivered} / {need}`（以前显示 `网站已确认 {confirmed}`，玩家没报"已备"时恒为 0，出现「网站已确认 0 / 314 + ✓ 已完成」的误读）；`confirmed < need` 时行尾加暗黄小字「（网页待确认）」；`delivered > need` 的历史数据按 need 截断显示；`confirmed` 信息挪到 `/stockup status` 的「进度」行。
 * **1.0.1** — 修两个实机 bug：① `generatedAt` 是 ISO 字符串导致 `tasks` 解析抛异常（任务永远为空）；② 一次异常把 `stockup-bridge` 线程打死、之后不再刷新。响应侧改为宽容解析 + 轮询全程 `try/catch(Throwable)` + 失败日志限流。
 * **1.0.0** — 备货 HUD、任意容器一键入库、心跳上报、可配置连接（`config/stockup.json`）、配对码绑定 `/stockup bind`。
 
@@ -83,8 +84,8 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
 ```powershell
 $env:JAVA_HOME="C:\Program Files\Java\jdk-25"
 $env:GRADLE_USER_HOME="F:\gradle-home"; $env:TEMP="F:\tmp"; $env:TMP="F:\tmp"
-.\gradlew.bat build   # 出 build\libs\stockup-1.0.1.jar
-.\gradlew.bat test    # JUnit 5（94 例），契约用 com.sun.net.httpserver 真打桩
+.\gradlew.bat build   # 出 build\libs\stockup-1.0.2.jar
+.\gradlew.bat test    # JUnit 5（100 例），契约用 com.sun.net.httpserver 真打桩
 ```
 
 ## License
