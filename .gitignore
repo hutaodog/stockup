@@ -57,3 +57,6 @@ _spike/*.ps1
 图标库/index.json
 图标库/names.csv
 图标库/unresolved.json
+
+# 发布打包产物（用 _verify/pack-web.ps1 重新生成）
+_dist/
