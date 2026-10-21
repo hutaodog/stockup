@@ -265,8 +265,16 @@ curl.exe -s http://127.0.0.1:8787/api/console/projects/1/materials   # 拿 mater
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/` 及任意非 `/api/` 路径 | 返回前端页面（`npm run dev` 下由 Vite 中间件实时编译；`DSH_WEB_NO_VITE=1` 或 Vite 不可用时回退到 `dist/` 产物，SPA 路由回落到 `index.html`） |
-| GET | `/api/*` 未匹配 | `404 {"ok":false,"error":"not_found","path":"..."}` |
+| GET | `/` | 前端首页（永远返回 HTML，`curl` 这种 `Accept: */*` 也照发） |
+| GET | 无扩展名路径（如 `/materials`、`/progress`） | **导航请求**才兜底 `index.html` 200：`Accept` 含 `text/html` 或没带 `Accept`；否则 `404` |
+| GET | 带扩展名的路径（`.png/.js/.css/.json/.ico/.map/.txt`…） | 文件存在 → `200` + 正确 `Content-Type` + `Cache-Control`（图标 `max-age=86400`，其它 `max-age=300`）；**不存在 → `404` 纯文本**（绝不返回 `index.html`） |
+| GET | `/assets/*`、`/icons/*` | 同上；**任何找不到的路径一律 `404`**（即使没有扩展名） |
+| GET | `/api/*` 未匹配 | `404 {"ok":false,"error":"not_found","path":"..."}`（永远是 JSON，不会是 HTML） |
+
+> 为什么这么严：以前找不到的静态文件会回 SPA 的 HTML + 200，导致「图标地址通了、只是图没显示」这种假象。
+> **图标包（`public/icons`，~2800 张）不烤进主包**：`npm run build` 产出的 `dist/` 里没有它，所以解压主包后
+> `/icons/block/stone.png` 是 **404**；把图标包放到部署目录的 `public/icons/` 下就会自动变成 `200 image/png`（无需重新 build）。
+> 图标取不到时前端会自动退回色块图标，不会白屏。
 
 ## 6 数据落库（验收方可直接读库对账）
 

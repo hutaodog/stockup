@@ -109,6 +109,17 @@
 - [E39] 测试：P20 五条按新口径重写（655 如实入库 / surplus=262 / 重复上报 accepted=0 / 继续加量如实累加），另加 `describe('P24：投影只要 60、入库 100 → 显示 100…')` 三条 —— 用 `PUT settings {multiplier: 0.19}` 把 obsidian（需求 314）的备货量精确调成 **60**，认领 60 后入库 100：`claim {amount:60, delivered:100, confirmed:60}`、`tasks {need:60, delivered:100, done:true}`、材料行 `percent=100 / over=true / surplus=40`、重复上报 `accepted=0`。`tests/normalize.test.ts` 改为断言**不截断**：脏数据 655/393 → 重启后 `delivered` 仍 655、`confirmed` 变 393、聚合 `delivered=655/confirmed=393`、接口 `percent=100 / surplus=262 / done`。
 - [E40] `npm test` **119 → 122 全绿（7 文件，skipped 0）**；`tsc` 0 error；`npm run build` 通过。实跑 `scripts/verify-completion.mjs`（真打 8787）：`seed` **8/8**（入库 655 如实记账、`tasks {need:393, delivered:655, confirmed:393, done:true}`、`percent 100 / surplus 262`、台账与 claim 都是 655）；`dirty` 1/1（confirmed 改 0、delivered 保留 655）；重启后 `check` **5/5**（**delivered 没被截断仍 655**、confirmed 修正 393、聚合同步、接口 100%/done/surplus 262、tasks 一致）。
 
+## 修 Bug：缺失静态文件返回 SPA HTML + 200（会误导排查）
+
+- [E41] **现象（管理者实测）**：静态模式下发 `GET /icons/block/stone.png`（dist 里没有图标）→ **200 + text/html**（其实是登录页 HTML）。运维/玩家会以为"图标地址通了、只是图没显示"，排查绕大弯。
+- [E42] **根因**：`startServer` 的静态兜底是"找不到文件就发 `dist/index.html`"，对任何路径都生效，且不看扩展名 / Accept。
+- [E43] 重写为 `serveWebFile()`（导出，可单测）：① 命中真文件 → 200 + 正确 `Content-Type` + `Cache-Control`（图片 86400、其它 300）；② **像"要文件"的路径**（带扩展名，或 `/assets/`、`/icons/` 前缀）找不到 → **404 纯文本**；③ 无扩展名的**导航请求**（`Accept` 含 `text/html` 或没带 Accept）→ `index.html` 200；④ 根路径 `/` 永远发 HTML（`curl`/`Invoke-WebRequest` 默认 `Accept: */*`，不能因此 404）；⑤ `/api/*` 不走这套，404 仍是 JSON。
+- [E44] Vite 中间件从 `appType: 'spa'` 改成 **`'custom'`** —— 否则开发模式下 Vite 自己也会给缺失静态资源回 index.html，和生产的 404 不一致。
+- [E45] **图标包不再烤进主包**：`vite.config.ts` 加 `publicDir: false`。`/icons/*` 改由服务端从部署目录的 `public/icons/` 直接对外（同一个 `serveWebFile`，dist 优先、图标包兜底）。于是「解压主包（只有 dist）」→ `/icons/block/stone.png` **404**；「放上图标包 `public/icons/`」→ 自动 **200 image/png**，不用重新 build。图标取不到时前端退回色块（`icons.ts` 本来就会 catch manifest 取不到）。
+- [E46] 测试 122 → **134 例 / 8 文件全绿（skipped 0）**，新增 `tests/static.test.ts` **12 条**：缺失图标/JS → 404 且 body 不含 `<html>`；`/favicon.ico`、`/x.css`、`/x.json`、`/x.map`、`/deep/nested/thing.txt`、`/icons/nothing`、`/assets/nothing` 全 404；`/materials`（Accept text/html）→ 200 HTML；`/materials`（`*/*`）→ 404；真实图标 → `200 image/png` + `max-age=86400`；主包 JS/CSS → 200 + 正确类型 + `max-age=300`；`/icons/index.json` → 200 JSON；`/api/v1/不存在` → 404 JSON。
+- [E47] 实跑三种部署形态（真打端口）：**dev（vite 中间件）**：缺失图标/JS → 404 纯文本、`/materials`(text/html) → 200、`/` → 200、`/api/v1/nope` → 404 JSON、真实图标 → 200 image/png(86400)、`/src/web/main.tsx` → 200；**静态模式（`DSH_WEB_NO_VITE=1`）**：同上且 `/icons/index.json` → 200 JSON；**只解压主包（dist-only，cwd 下没有 `public/`）**：`/icons/block/stone.png` → **404 纯文本**、`/` → 200 HTML、`/assets/index-*.js` → 200 text/javascript。`tsc` 0 error、`build` 通过。
+
+
 
 
 

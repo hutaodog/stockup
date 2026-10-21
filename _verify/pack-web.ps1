@@ -49,7 +49,7 @@ if [ ! -d node_modules ]; then
   echo "[1/2] 首次运行，安装依赖…"
   npm install
 fi
-if [ ! -f dist/index.html ] || [ ! -f dist/icons/index.json ]; then
+if [ ! -f dist/index.html ]; then
   echo "[2/2] 构建前端…"
   npm run build
 fi
@@ -70,13 +70,10 @@ if not exist node_modules (
   echo [1/2] 首次运行，安装依赖...
   call npm install || goto :err
 )
-if not exist dist\index.html goto :build
-if not exist dist\icons\index.json goto :build
-goto :run
-:build
-echo [2/2] 构建前端...
-call npm run build || goto :err
-:run
+if not exist dist\index.html (
+  echo [2/2] 构建前端...
+  call npm run build || goto :err
+)
 set DSH_WEB_NO_VITE=1
 if "%HOST%"=="" set HOST=127.0.0.1
 if "%PORT%"=="" set PORT=8787

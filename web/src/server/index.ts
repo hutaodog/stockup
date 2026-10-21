@@ -3,8 +3,8 @@
  * 端口 8787，只监听 127.0.0.1；鉴权头 X-Bridge-Token，token 存 web\data\bridge-token.txt。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Db } from './db.js'
 import {
@@ -647,6 +647,157 @@ function sendJson (res: ServerResponse, status: number, payload: unknown): void 
   res.end(body)
 }
 
+/* ————————————————— 静态资源 / SPA 兜底 ————————————————— */
+
+const STATIC_CONTENT_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.webmanifest': 'application/manifest+json'
+}
+
+export function contentTypeForFile (file: string): string {
+  return STATIC_CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream'
+}
+
+/**
+ * 这个请求看起来是在要**一个文件**吗？
+ * 带扩展名、或以 /assets/ /icons/ 开头 —— 这类请求找不到就必须 404，
+ * 绝不能返回 SPA 的 index.html（否则"图没显示"会被误判成"地址通了"）。
+ */
+export function isAssetLikePath (pathname: string): boolean {
+  if (extname(pathname) !== '') return true
+  return pathname.startsWith('/assets/') || pathname.startsWith('/icons/')
+}
+
+/** 只有"导航请求"才配拿到插件的 HTML：没扩展名 + Accept 含 text/html（或干脆没带 Accept）。 */
+export function isNavigationRequest (req: IncomingMessage): boolean {
+  const accept = req.headers.accept
+  if (accept === undefined) return true
+  const value = String(accept).trim().toLowerCase()
+  if (value === '') return true
+  return value.includes('text/html')
+}
+
+function resolveStaticFile (root: string, pathname: string): string | null {
+  const rel = normalize(pathname).replace(/^([/\\])+/, '')
+  if (rel === '' || rel.includes('..')) return null
+  const file = join(root, rel)
+  try {
+    return statSync(file).isFile() ? file : null
+  } catch {
+    return null
+  }
+}
+
+function sendText (res: ServerResponse, status: number, text: string, extra: Record<string, string> = {}): void {
+  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(text), ...extra })
+  res.end(text)
+}
+
+function sendFile (req: IncomingMessage, res: ServerResponse, file: string): void {
+  const ext = extname(file).toLowerCase()
+  // 图标包变化不频繁，给长一点的缓存；其它产物 5 分钟
+  const cache = ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.svg' || ext === '.webp'
+    ? 'public, max-age=86400'
+    : 'public, max-age=300'
+  const size = statSync(file).size
+  res.writeHead(200, {
+    'content-type': contentTypeForFile(file),
+    'content-length': String(size),
+    'cache-control': cache
+  })
+  if ((req.method ?? 'GET') === 'HEAD') {
+    res.end()
+    return
+  }
+  createReadStream(file).pipe(res)
+}
+
+export interface WebFileOptions {
+  distDir: string
+  /** 图标包（public/）：`/icons/*` 允许落在它下面的 public/icons/ 里 */
+  packDir: string
+  indexPath: string
+  transformIndexHtml?: (html: string) => Promise<string>
+}
+
+/**
+ * 静态文件 + SPA 兜底：
+ *  1. 命中真文件 → 200（正确的 Content-Type + Cache-Control）
+ *  2. 像"要文件"的路径（带扩展名 / /assets/ / /icons/）找不到 → **404 纯文本**（绝不回 HTML）
+ *  3. 无扩展名的导航请求（Accept 含 text/html 或没带 Accept）→ index.html 200
+ *  4. 其它 → 404
+ */
+export async function serveWebFile (req: IncomingMessage, res: ServerResponse, opts: WebFileOptions): Promise<void> {
+  const method = req.method ?? 'GET'
+  if (method !== 'GET' && method !== 'HEAD') {
+    sendText(res, 404, 'not found')
+    return
+  }
+  let pathname = '/'
+  try {
+    pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname)
+  } catch {
+    sendText(res, 400, 'bad request')
+    return
+  }
+
+  if (pathname !== '/') {
+    const file = resolveStaticFile(opts.distDir, pathname) ?? (pathname.startsWith('/icons/') ? resolveStaticFile(opts.packDir, pathname) : null)
+    if (file) {
+      sendFile(req, res, file)
+      return
+    }
+  }
+
+  if (isAssetLikePath(pathname)) {
+    sendText(res, 404, `404 not found: ${pathname}`)
+    return
+  }
+
+  // 根路径 / 永远是首页（curl / Invoke-WebRequest 默认 Accept: */*，不能因此 404）；
+  // 其它无扩展名路径只有"导航请求"才兜底成 SPA。
+  if (pathname !== '/' && !isNavigationRequest(req)) {
+    sendText(res, 404, `404 not found: ${pathname}`)
+    return
+  }
+
+  try {
+    let html = readFileSync(opts.indexPath, 'utf8')
+    if (opts.transformIndexHtml) html = await opts.transformIndexHtml(html)
+    res.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-length': String(Buffer.byteLength(html)),
+      'cache-control': 'no-cache'
+    })
+    if (method === 'HEAD') res.end()
+    else res.end(html)
+  } catch (err) {
+    console.warn('[web] 读取 index.html 失败：', (err as Error).message)
+    sendText(res, 404, 'not found')
+  }
+}
+
 export function createRequestHandler (app: AppContext, fallback?: (req: IncomingMessage, res: ServerResponse) => void) {
   return async function handle (req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${DEFAULT_PORT}`)
@@ -773,42 +924,38 @@ export async function startServer (opts: {
   let fallback: ((req: IncomingMessage, res: ServerResponse) => void) | undefined
   if (opts.serveWeb !== false) {
     const distDir = resolve(process.cwd(), 'dist')
+    const packDir = resolve(process.cwd(), 'public')
+    const sourceIndexPath = resolve(process.cwd(), 'index.html')
+    const builtIndexPath = join(distDir, 'index.html')
+
+    // 开发模式：Vite 中间件（appType: 'custom' —— HTML 兜底由我们自己做，
+    // 免得 Vite 给不存在的静态文件也回 index.html）
     if (!process.env.DSH_WEB_NO_VITE) {
       try {
         const { createServer: createViteServer } = await import('vite')
         const vite = await createViteServer({
           server: { middlewareMode: true },
-          appType: 'spa'
+          appType: 'custom'
         })
-        fallback = (req, res) => vite.middlewares(req, res, () => {
-          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-          res.end('not found')
-        })
+        fallback = (req, res) => {
+          vite.middlewares(req, res, () => {
+            void serveWebFile(req, res, {
+              distDir,
+              packDir,
+              // 开发模式下 SPA 兜底要发**源码** index.html，再交给 Vite 注入 HMR
+              indexPath: sourceIndexPath,
+              transformIndexHtml: async (html) => vite.transformIndexHtml(req.url ?? '/', html)
+            })
+          })
+        }
       } catch (err) {
         console.warn('[web] vite 中间件不可用，回退到 dist 静态目录：', (err as Error).message)
       }
     }
     if (!fallback && existsSync(distDir)) {
-      const { createReadStream } = await import('node:fs')
-      const { extname, normalize } = await import('node:path')
-      const types: Record<string, string> = {
-        '.html': 'text/html; charset=utf-8',
-        '.js': 'text/javascript; charset=utf-8',
-        '.css': 'text/css; charset=utf-8',
-        '.json': 'application/json; charset=utf-8',
-        '.svg': 'image/svg+xml',
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.ico': 'image/x-icon'
-      }
       fallback = (req, res) => {
-        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-        let rel = normalize(url.pathname).replace(/^([/\\])+/, '')
-        if (rel.includes('..')) rel = 'index.html'
-        let file = join(distDir, rel)
-        if (!existsSync(file) || rel === '') file = join(distDir, 'index.html')
-        res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' })
-        createReadStream(file).pipe(res)
+        // 静态模式只发 build 产物：SPA 兜底必须是 dist/index.html
+        void serveWebFile(req, res, { distDir, packDir, indexPath: builtIndexPath })
       }
     }
   }

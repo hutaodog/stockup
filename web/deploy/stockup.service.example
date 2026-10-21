@@ -1,0 +1,67 @@
+# 备货清单·网站端 —— systemd 单元样例（Linux）
+#
+# 适用：用 Release 里的 stockup-web-<版本>.zip 部署到 /srv/stockup
+# 用法：
+#   sudo cp stockup.service.example /etc/systemd/system/stockup.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now stockup
+#   sudo systemctl status stockup
+#
+# 日志：journalctl -u stockup -f
+# 重启：sudo systemctl restart stockup
+
+[Unit]
+Description=Stockup Web（备货清单 · 网站端）
+Documentation=https://github.com/hutaodog/stockup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 解压后网站所在目录（含 start.sh / src / dist / data）
+WorkingDirectory=/srv/stockup
+
+# 运行用户：需要能读写 /srv/stockup/data
+User=www-data
+Group=www-data
+
+# —— 生产必备 ——
+# 只监听回环，由 nginx 反代对外（不要改成 0.0.0.0）
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+# 走 dist 静态产物，速度差几十倍
+Environment=DSH_WEB_NO_VITE=1
+# 配对一次管 365 天（秒/分钟单位是分钟：525600 = 365 天）
+Environment=SESSION_TTL_MINUTES=525600
+# 可选：配了才启用「微软正版登录」
+#Environment=MS_CLIENT_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+#Environment=MS_TENANT=consumers
+# 可选：让第一个管理员之外的 UUID 也算管理员
+#Environment=ADMIN_UUIDS=uuid1,uuid2
+# 可选：页面文案里显示的地址（只影响提示文字）
+#Environment=PUBLIC_BASE_URL=https://stockup.example.com
+
+# 用包里的 start.sh 启动：它会自动补装依赖 / 构建（缺 dist 或图标时），然后 exec 起服务
+ExecStart=/bin/bash /srv/stockup/start.sh
+
+# 崩了自动拉起
+Restart=always
+RestartSec=5
+# 反复失败就停一会儿，避免刷日志
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+# 基础加固
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/stockup/data
+# 上传投影时会写临时目录，PrivateTmp 已隔离，无需额外放权
+
+# 中文日志不乱码
+Environment=LANG=C.UTF-8
+Environment=LC_ALL=C.UTF-8
+
+[Install]
+WantedBy=multi-user.target
