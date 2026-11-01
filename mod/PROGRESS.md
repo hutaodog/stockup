@@ -151,6 +151,26 @@
     * 仍然需要人手的部分（如实记录）：真按 `Ctrl+F7/F9/F10` 触发界面、在设置界面里点按钮捕获新键——没有输入注入手段，这些交互的数据/logic 由 145 个纯 Java 用例覆盖，Screen 只在编译+启动层面验证。
 66. **反向验证（1.2.0）**：同时把 ① `doHandshake` 里的 `pairStatus = resp.bound() ? BOUND : UNBOUND` 改成无条件 `BOUND`（还原"乐观配对"）、② 默认组合键改回 `G`/`H` 并把旧值清单清空 → 复跑：**10 条变红**（`PairStatusTest`：bound=false 仍显示已配对、旧 playerName 也算已配对；`KeyBindingsTest`：④默认值、⑧迁移、配置容错；`StockupKeysInfoTest`：元数据/旧值清单/迁移边界/键名映射）；改回后 build+test 双双绿。
 
+---
+
+## 第八轮：HUD 视觉重做 + 分页设置 + 新图标 → **1.3.0**
+
+67. **⓪ 图标**：用户已把 `assets/stockup/icon.png` 换成 256×256 / **7,772 字节**的新封面（另有 `icon-128.png`、`icon-64.png`），我没有动这些文件。**实测打进 jar 后仍是 7,772 字节、256×256**（要求 ≥7,000），`fabric.mod.json` 的 `"icon"` 保持 `assets/stockup/icon.png`。
+68. **① HUD 视觉重做**：面板改成**卡片式**——圆角 5px（用两个交叉矩形近似，`#0E1116`，alpha = 设置透明度 × 0.72）+ 1px 白色 12% 描边；标题栏 = 迷你清单图标（16×16 手绘：深底 + 三条横线 + 绿勾）+「我的备货任务」+ 状态徽标（已配对绿点 / 未配对灰点）+ 右侧 `N/M 完成`；标题栏下 3px 总体进度条，蓝 `#3B82F6`→绿 `#22C55E` 按 16 段线性插值（GuiGraphics 只有纯色 fill）；行 = 18×18 图标（紧凑 16）+ 名称（白色带阴影）+ 第二行 `已有 x / y`（灰 `#9AA6B4`）+ 右侧**琥珀胶囊** `缺 z`（底 `#F59E0B` 22%、字 `#FBBF24`，用两个交叉矩形做胶囊形状）或绿色 ✓ + 完成行淡绿底 + 左侧 3px 绿条 + 超额 `+N`（`#4ADE80`）+ 行间 1px 分隔线；超出显示时底部「还有 N 项…」；空态居中两行，第二行的快捷键取**配置里的实际值**。
+    **几何/文案全部在 core 的新类 `HudLayout`**（列宽自适应并夹在 120–156、列数 ≤3、每列行数 ≤maxRows、面板宽高、进度千分比与填充宽度、像素级文本截断、空态文案、溢出文案、超额后缀），MC 侧只按数值画。
+69. **新增设置项 `hud.compact`**：`HudSettings` 加第 7 个字段 `compact`（默认 false），行高 18→14、图标 18→16；JSON 读宽容（缺字段/类型不对 → false）；写回 `config/stockup.json` 并实测能读回。
+70. **② 分页设置界面**：`core/SettingsTab`（外观 / 快捷键 / 连接与配对 / 关于，默认「外观」，`next()/previous()/byLabel()`），`SettingsScreen` 顶部四个标签按钮 + `Tab` 键循环切换：
+    * **外观**：HUD 开关、透明度（5%）、缩放（0.1×）、每列行数、**紧凑模式**、背景板、排序 —— 全部即时生效 + 写回；
+    * **快捷键**：三行 + 捕获态 + 冲突提示（保持 1.2.0 行为）；
+    * **连接与配对**（只读）：baseUrl（含来源）、**令牌掩码**（`SecretMask`：露前 6 位 + 等号，长度 ≤6 全盖住，最多 12 个等号，`describe()` 还给出位数与来源）、UUID、配对状态（`pairStatusText()`），按钮「立即重连」（`ModSession.reconnectAsync()` → `Reconnect.resultText()` 四种文案）与「打开任务大图」，并说明 `/stockup bind|url|token` 的用法（界面里**不提供改 token**，避免误操作）；
+    * **关于**：版本、模组 id、MC 版本、GitHub 链接（点击 `Util.getPlatform().openUri(...)`）、快捷键速查、「网页端与模组通过 HTTP 契约连接」一句说明。
+71. **新增用例 14 个（145 → 159）**：`HudLayoutTest` 8（列数/每列行数五种规模、列宽 clamp、24 条面板宽高精确值 362×190、30 条溢出 6 且高度 202、紧凑 158 且行高 14/图标 16、进度千分比与填充宽度、截断（假宽度函数）、空态与超额文案）、`SettingsSupportTest` 6（compact 默认/切换/JSON 往返与容错、compact 写回文件后读回、四个标签与默认页/循环/按名取、token 掩码与短令牌全盖住、立即重连请求字段与四种结果文案、ok=false 时不算配对成功）。
+72. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL`，产物 **`build\libs\stockup-1.3.0.jar`（209,164 B）**，jar 内 `fabric.mod.json` `"version":"1.3.0"`、**`assets/stockup/icon.png` = 7,772 字节 / 256×256**（≥7,000 ✓）、`icon-128/64.png` 都在、测试类 0；旧 1.2.0 产物已删。`.\gradlew.bat test --rerun-tasks` → **tests=159 failures=0 errors=0 skipped=0**。
+73. **实机自测（runClient 一次）**：无 crash；日志 `读到的 HUD 设置：{…, compact=true}`（证明新字段能读）、`快捷键已注册：备货大图 = Ctrl+F7，模组设置 = Ctrl+F9，隐藏/显示 HUD = Ctrl+F10`、三个自定义键 `Alt+B / F8 / Ctrl+Shift+H` 都按配置生效；`FATAL/Crash/stockup.*Exception/NoSuchMethod/NoClassDefFound` 命中 0。
+    **如实说明没能验证的部分**：HUD 只在**世界里**渲染，而这里没有可进的服务器/存档，所以"有任务/无任务两种 HUD 绘制、四个标签页点击切换、改 compact 后行高变化"这三项需要人手在游戏里看；它们的几何/文案/状态逻辑已由 159 个纯 Java 用例覆盖（含面板宽高精确值、行高 14/18、标签切换），Screen 与 HUD 的绘制本身只验证到"能编译、能启动、无异常"。
+74. **反向验证（1.3.0）**：同时把 ① `HudLayout.columnWidth` 的 clamp 去掉（直接 return 200）、② `rowHeight` 改回恒为 18 → 复跑：**4 条变红** —— `②列宽 clamp`（`expected: <120> but was: <200>`）、`③面板尺寸`（宽度算错）、`⑤紧凑模式`（`expected: <14> but was: <18>`）、`⑨hud.compact`（`紧凑行高 14 ==> expected: <14> but was: <18>`）；改回后 build+test 双双绿。
+
+
 
 
 

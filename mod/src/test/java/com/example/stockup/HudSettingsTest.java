@@ -19,15 +19,15 @@ class HudSettingsTest {
     @Test
     @DisplayName("① opacity ∈ [0,1]、scale ∈ [0.5,2.0] 越界被 clamp")
     void opacityAndScaleAreClamped() {
-        HudSettings high = new HudSettings(true, 5.0, 9.0, 8, true, SortMode.MISSING_DESC);
+        HudSettings high = new HudSettings(true, 5.0, 9.0, 8, true, SortMode.MISSING_DESC, false);
         assertEquals(1.0, high.opacity(), "透明度上限 100%");
         assertEquals(2.0, high.scale(), "缩放上限 2.0×");
 
-        HudSettings low = new HudSettings(true, -3.0, 0.01, 8, true, SortMode.MISSING_DESC);
+        HudSettings low = new HudSettings(true, -3.0, 0.01, 8, true, SortMode.MISSING_DESC, false);
         assertEquals(0.0, low.opacity(), "透明度下限 0%");
         assertEquals(0.5, low.scale(), "缩放下限 0.5×");
 
-        HudSettings nan = new HudSettings(true, Double.NaN, Double.NaN, 8, true, SortMode.MISSING_DESC);
+        HudSettings nan = new HudSettings(true, Double.NaN, Double.NaN, 8, true, SortMode.MISSING_DESC, false);
         assertEquals(0.0, nan.opacity(), "NaN 按最小值处理，不许传播");
         assertEquals(0.5, nan.scale());
 
@@ -40,11 +40,11 @@ class HudSettingsTest {
     @Test
     @DisplayName("① maxRows 只允许 8/12/16，非法值吸附到最近一档")
     void maxRowsIsSnapped() {
-        assertEquals(8, new HudSettings(true, 0.8, 1.0, 3, true, SortMode.MISSING_DESC).maxRows());
-        assertEquals(8, new HudSettings(true, 0.8, 1.0, 9, true, SortMode.MISSING_DESC).maxRows());
-        assertEquals(12, new HudSettings(true, 0.8, 1.0, 12, true, SortMode.MISSING_DESC).maxRows());
-        assertEquals(12, new HudSettings(true, 0.8, 1.0, 11, true, SortMode.MISSING_DESC).maxRows());
-        assertEquals(16, new HudSettings(true, 0.8, 1.0, 99, true, SortMode.MISSING_DESC).maxRows());
+        assertEquals(8, new HudSettings(true, 0.8, 1.0, 3, true, SortMode.MISSING_DESC, false).maxRows());
+        assertEquals(8, new HudSettings(true, 0.8, 1.0, 9, true, SortMode.MISSING_DESC, false).maxRows());
+        assertEquals(12, new HudSettings(true, 0.8, 1.0, 12, true, SortMode.MISSING_DESC, false).maxRows());
+        assertEquals(12, new HudSettings(true, 0.8, 1.0, 11, true, SortMode.MISSING_DESC, false).maxRows());
+        assertEquals(16, new HudSettings(true, 0.8, 1.0, 99, true, SortMode.MISSING_DESC, false).maxRows());
 
         HudSettings settings = HudSettings.defaults();
         assertEquals(8, settings.maxRows());
@@ -85,7 +85,7 @@ class HudSettingsTest {
     @Test
     @DisplayName("② JSON 往返：值原样保留；缺字段/多字段/类型不对都容错")
     void jsonRoundTripAndTolerance() {
-        HudSettings settings = new HudSettings(false, 0.45, 1.7, 16, false, SortMode.NAME);
+        HudSettings settings = new HudSettings(false, 0.45, 1.7, 16, false, SortMode.NAME, true);
         Map<String, Object> json = settings.toJson();
 
         assertEquals(Boolean.FALSE, json.get("visible"));

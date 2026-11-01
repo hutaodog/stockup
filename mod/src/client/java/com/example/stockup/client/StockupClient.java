@@ -60,7 +60,7 @@ public class StockupClient implements ClientModInitializer {
     public static final String MOD_ID = "stockup";
     /** 目标 MC 版本（任务书 §5：视频里是 26.1.2，按用户当前版本 26.2 做）。 */
     public static final String MC_VERSION = "26.2";
-    public static final String MOD_VERSION = "1.2.0";
+    public static final String MOD_VERSION = "1.3.0";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
@@ -324,6 +324,10 @@ public class StockupClient implements ClientModInitializer {
         mc.setScreenAndShow(new SettingsScreen(s, board));
     }
 
+    /** 连接页显示用：明文令牌（界面自己用 SecretMask 掩码，不会直接显示）。 */
+    static String rawToken() {
+        return config == null ? "" : config.token();
+    }
     /** ModMenu 的配置界面入口（没进世界也能开，只是只能看）。 */
     static Screen settingsScreenFor(Screen parent) {
         return new SettingsScreen(session, parent);

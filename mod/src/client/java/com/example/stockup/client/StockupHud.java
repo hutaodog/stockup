@@ -1,8 +1,10 @@
 package com.example.stockup.client;
 
+import com.example.stockup.core.HudLayout;
 import com.example.stockup.core.HudModel;
 import com.example.stockup.core.HudSettings;
 import com.example.stockup.core.ModSession;
+import com.example.stockup.core.StockupKeysInfo;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -11,37 +13,33 @@ import net.minecraft.world.item.ItemStack;
 import java.util.List;
 
 /**
- * 左上「我的备货任务」HUD，照 {@code analysis\crops\hud_L.jpg / hud_R.jpg / hud_head3.jpg} 画：
- * 表头「我的备货任务」+ 右上计数器「N 完成 · 总数」；3 列 × {@code maxRows} 行；
- * 每行 = 图标 + 中文名 /「已有 x / y」/ 右侧橙色「缺 z」；
- * 完成行整行绿底 + 左侧绿条，行尾「✓ 已完成」，超额跟暗绿「（超额 N）」，网站没确认跟暗黄「（网页待确认）」。
+ * 左上「我的备货任务」HUD —— 1.3.0 卡片式重做。
  *
- * <p>1.1.0：显示/透明度/缩放/行数/背景板都读 {@link HudSettings}（设置界面改）。
- * 缩放锚点固定在左上角，并按屏幕大小自动收紧，保证面板不会跑出屏幕。
+ * <p>面板：圆角半透明深色底（{@code #0E1116}，alpha = 设置透明度 × 0.72）+ 1px 白色 12% 描边；
+ * 标题栏 = 迷你清单图标 + 标题 + 状态徽标（已配对绿点 / 未配对灰点）+ 右侧 {@code N/M 完成}；
+ * 标题栏下方 3px 总体进度条（蓝 {@code #3B82F6} → 绿 {@code #22C55E} 分段渐变）。
+ *
+ * <p>行：图标 + 名称（带 1px 暗阴影）+ 第二行 {@code 已有 x / y}（灰）+ 右侧琥珀胶囊 {@code 缺 z}
+ * （完成行换成绿色 ✓）+ 完成行淡绿底 + 左侧 3px 绿条 + 超额 {@code +N} + 行间 1px 分隔线；
+ * 超出显示时底部一行「还有 N 项…」。空态居中两行（第二行的快捷键取配置里的实际值）。
+ *
+ * <p>所有几何/文案来自纯 Java 的 {@link HudLayout}，这里只负责按数值绘制。
  */
 public final class StockupHud {
 
     private static final int PANEL_X = 4;
     private static final int PANEL_Y = 4;
-    private static final int COL_WIDTH = 150;
-    private static final int ROW_HEIGHT = 26;
-    private static final int HEADER_HEIGHT = 15;
-    private static final int PAD = 3;
-    private static final int ICON = 16;
-    private static final int BAR_WIDTH = 3;
+    private static final int RADIUS = 5;
 
-    private static final int BG = 0x101010;          // 背景（alpha 由设置给）
-    private static final int ROW_BG = 0x000000;      // 行底（alpha 减半）
-    private static final int ROW_DONE_BG = 0x22A022;
-    private static final int BAR_DONE = 0x44E044;
-    private static final int TEXT = 0xFFFFFF;
-    private static final int TEXT_DIM = 0xB0B0B0;
-    private static final int ORANGE = 0xFFA033;
-    private static final int GREEN = 0x66FF66;
-    /** 「（网页待确认）」：暗黄。 */
-    private static final int HINT = 0xE8C24D;
-    /** 「（超额 N）」：暗绿。 */
-    private static final int OVERAGE = 0x8FD98F;
+    private static final int BASE = 0x0E1116;
+    private static final int BORDER = 0xFFFFFF;
+    private static final int WHITE = 0xFFFFFF;
+    private static final int GRAY = 0x9AA6B4;
+    private static final int AMBER = 0xF59E0B;
+    private static final int AMBER_TEXT = 0xFBBF24;
+    private static final int GREEN = 0x22C55E;
+    private static final int GREEN_TEXT = 0x4ADE80;
+    private static final int BLUE = 0x3B82F6;
 
     private StockupHud() {
     }
@@ -52,90 +50,184 @@ public final class StockupHud {
         }
         HudSettings settings = session == null ? HudSettings.defaults() : session.hudSettings();
         if (!settings.visible()) {
-            return; // Ctrl+H 隐藏
+            return;
         }
         Font font = Minecraft.getInstance().font;
         HudModel hud = session == null ? HudModel.empty() : session.hud();
-        List<HudModel.Row> rows = hud.visibleRows(settings.maxVisibleItems());
 
-        int rowsPerColumn = Math.max(1, Math.min(settings.maxRows(),
-                rows.isEmpty() ? 1 : (rows.size() + HudModel.COLUMN_COUNT - 1) / HudModel.COLUMN_COUNT));
-        int columns = Math.max(1, Math.min(HudModel.COLUMN_COUNT,
-                rows.isEmpty() ? 1 : (rows.size() + rowsPerColumn - 1) / rowsPerColumn));
-        int panelWidth = columns * COL_WIDTH;
-        int panelHeight = HEADER_HEIGHT + rowsPerColumn * ROW_HEIGHT;
+        // 最长材料名宽度 → 列宽自适应
+        int longest = 0;
+        for (HudModel.Row row : hud.rows()) {
+            longest = Math.max(longest, font.width(row.line1()));
+        }
+        int nameBudget = HudLayout.MAX_COLUMN_WIDTH - (HudLayout.PAD * 2 + HudLayout.ICON + 4 + 44);
+        HudLayout.Metrics m = HudLayout.metrics(hud.total(), settings.maxRows(), settings.compact(), longest);
+        List<HudModel.Row> rows = hud.visibleRows(m.visibleItems());
 
-        float scale = fitScale(g, settings.scale(), panelWidth, panelHeight);
-        int bgAlpha = settings.backgroundAlpha();
-        int textAlpha = settings.textAlpha();
+        int bgAlpha = (int) Math.round(settings.opacity() * 0.72 * 255.0);
+        int textAlpha = (int) Math.round(Math.max(0.35, settings.opacity()) * 255.0);
+        float scale = fitScale(g, settings.scale(), m.width(), m.height());
 
         var pose = g.pose();
         pose.pushMatrix();
         pose.translate((float) PANEL_X, (float) PANEL_Y);
         pose.scale(scale, scale);
 
-        // 底板（设置里可以关掉背景板）
         if (settings.showBackground()) {
-            g.fill(0, 0, panelWidth, panelHeight, alpha(BG, bgAlpha * 3 / 5));
-        }
-        g.text(font, HudModel.TITLE, PAD + 2, PAD, alpha(TEXT, textAlpha), true);
-        // 已配对标记（/stockup bind 成功后显示）
-        if (session != null && session.bound()) {
-            g.text(font, "已配对", PAD + 2 + font.width(HudModel.TITLE) + 6, PAD, alpha(GREEN, textAlpha), true);
-        }
-        String counter = hud.counterText();
-        g.text(font, counter, panelWidth - PAD - font.width(counter), PAD,
-                alpha(hud.allDone() ? GREEN : TEXT_DIM, textAlpha), true);
-        if (settings.showBackground()) {
-            g.fill(0, HEADER_HEIGHT - 1, panelWidth, HEADER_HEIGHT, alpha(0xFFFFFF, bgAlpha / 3));
+            roundedRect(g, 0, 0, m.width(), m.height(), RADIUS, alpha(BASE, bgAlpha));
+            border(g, m.width(), m.height(), alpha(BORDER, 30));
         }
 
+        // 标题栏：迷你清单图标 + 标题 + 状态徽标 + 右侧进度
+        drawMiniIcon(g, HudLayout.PAD, (HudLayout.TITLE_BAR_HEIGHT - 16) / 2, textAlpha);
+        int titleX = HudLayout.PAD + 16 + 4;
+        g.text(font, HudModel.TITLE, titleX, (HudLayout.TITLE_BAR_HEIGHT - 8) / 2, alpha(WHITE, textAlpha), true);
+
+        boolean bound = session != null && session.bound();
+        int badgeX = titleX + font.width(HudModel.TITLE) + 6;
+        g.fill(badgeX, HudLayout.TITLE_BAR_HEIGHT / 2 - 2, badgeX + 4, HudLayout.TITLE_BAR_HEIGHT / 2 + 2,
+                bound ? alpha(GREEN, textAlpha) : alpha(GRAY, textAlpha * 2 / 3));
+        g.text(font, bound ? "已配对" : "未配对", badgeX + 6, (HudLayout.TITLE_BAR_HEIGHT - 8) / 2,
+                alpha(bound ? GREEN_TEXT : GRAY, textAlpha), true);
+
+        String progress = HudLayout.progressText(hud.completed(), hud.total());
+        g.text(font, progress, m.width() - HudLayout.PAD - font.width(progress),
+                (HudLayout.TITLE_BAR_HEIGHT - 8) / 2, alpha(GRAY, textAlpha), true);
+
+        // 总体进度条（3px，蓝→绿分段渐变）
+        int barY = HudLayout.TITLE_BAR_HEIGHT;
+        int barW = m.width() - HudLayout.PAD * 2;
+        g.fill(HudLayout.PAD, barY, HudLayout.PAD + barW, barY + HudLayout.PROGRESS_BAR_HEIGHT,
+                alpha(WHITE, 26));
+        int fill = HudLayout.progressFillWidth(barW, hud.completed(), hud.total());
+        drawGradient(g, HudLayout.PAD, barY, fill, HudLayout.PROGRESS_BAR_HEIGHT, textAlpha);
+
+        int listTop = HudLayout.TITLE_BAR_HEIGHT + HudLayout.PROGRESS_BAR_HEIGHT + HudLayout.PAD;
         if (rows.isEmpty()) {
-            String hint = session == null ? "等待网页端连接…" : "暂无备货任务（" + session.status() + "）";
-            g.text(font, hint, PAD + 2, HEADER_HEIGHT + 6, alpha(TEXT_DIM, textAlpha), true);
+            String combo = StockupKeys.displayCombo(StockupKeysInfo.KeyAction.BOARD,
+                    session == null ? com.example.stockup.core.KeyBindings.defaults() : session.keyBindings());
+            List<String> empty = HudLayout.emptyLines(combo);
+            int cy = listTop + HudLayout.rowHeight(settings.compact());
+            g.text(font, empty.get(0), (m.width() - font.width(empty.get(0))) / 2, cy,
+                    alpha(WHITE, textAlpha), true);
+            g.text(font, empty.get(1), (m.width() - font.width(empty.get(1))) / 2,
+                    cy + font.lineHeight + 2, alpha(GRAY, textAlpha), true);
             pose.popMatrix();
             return;
         }
 
+        int rowH = m.rowHeight();
+        int iconSize = m.iconSize();
+        int colWidth = m.columnWidth();
         for (int i = 0; i < rows.size(); i++) {
             HudModel.Row row = rows.get(i);
-            int col = i / rowsPerColumn;
-            int line = i % rowsPerColumn;
-            int rx = col * COL_WIDTH;
-            int ry = HEADER_HEIGHT + line * ROW_HEIGHT;
+            int col = i / m.rowsPerColumn();
+            int line = i % m.rowsPerColumn();
+            int rx = col * colWidth;
+            int ry = listTop + line * (rowH + HudLayout.SEPARATOR);
 
-            if (settings.showBackground()) {
-                g.fill(rx, ry, rx + COL_WIDTH, ry + ROW_HEIGHT,
-                        alpha(row.done() ? ROW_DONE_BG : ROW_BG, row.done() ? bgAlpha * 2 / 3 : bgAlpha / 3));
-            }
             if (row.done()) {
-                g.fill(rx, ry, rx + BAR_WIDTH, ry + ROW_HEIGHT, alpha(BAR_DONE, textAlpha)); // 左侧绿条
+                g.fill(rx, ry, rx + colWidth, ry + rowH, alpha(GREEN, 36));
+                g.fill(rx, ry, rx + 3, ry + rowH, alpha(GREEN, textAlpha));  // 左侧绿条
+            }
+            if (line > 0) {
+                g.fill(rx, ry - 1, rx + colWidth, ry, alpha(WHITE, 20));     // 行间 1px 分隔线
             }
 
             ItemStack icon = McSlots.iconFor(row.materialId());
             if (!icon.isEmpty()) {
-                g.item(icon, rx + PAD + BAR_WIDTH + 1, ry + 4);
+                g.item(icon, rx + HudLayout.PAD, ry + (rowH - iconSize) / 2);
             }
+            int textX = rx + HudLayout.PAD + iconSize + 4;
+            int nameY = ry + (rowH - (settings.compact() ? 15 : 19)) / 2;
+            g.text(font, HudLayout.truncate(row.line1(), nameBudget, font::width), textX, nameY,
+                    alpha(WHITE, textAlpha), true);
 
-            int textX = rx + PAD + BAR_WIDTH + ICON + 3;
-            g.text(font, row.line1(), textX, ry + 2, alpha(TEXT, textAlpha), true);
             String line2 = row.line2();
-            g.text(font, line2, textX, ry + 13, alpha(TEXT_DIM, textAlpha), true);
+            String overage = HudLayout.overageSuffix(row.overage());
+            String second = overage.isEmpty() ? line2 : line2 + "  " + overage;
+            g.text(font, second, textX, nameY + (settings.compact() ? 8 : 10),
+                    alpha(GRAY, textAlpha), true);
 
-            int hintX = textX + font.width(line2) + 2;
-            if (row.hasOverage()) {
-                g.text(font, row.overageHint(), hintX, ry + 13, alpha(OVERAGE, textAlpha), true);
-                hintX += font.width(row.overageHint()) + 2;
+            // 右侧：未完成 → 琥珀胶囊「缺 z」；完成 → 绿色 ✓
+            if (row.done()) {
+                String check = "✓";
+                g.text(font, check, rx + colWidth - HudLayout.PAD - font.width(check),
+                        ry + (rowH - 8) / 2, alpha(GREEN_TEXT, textAlpha), true);
+            } else {
+                drawCapsule(g, font, rx + colWidth - HudLayout.PAD, ry + (rowH - 11) / 2, row.right(),
+                        textAlpha);
             }
-            if (row.hasConfirmHint()) {
-                g.text(font, row.confirmHint(), hintX, ry + 13, alpha(HINT, textAlpha), true);
-            }
-
-            String right = row.right();
-            g.text(font, right, rx + COL_WIDTH - PAD - font.width(right), ry + 8,
-                    alpha(row.done() ? GREEN : ORANGE, textAlpha), true);
         }
+
+        // 底部「还有 N 项…」
+        if (m.overflow() > 0) {
+            String more = HudLayout.overflowText(m.overflow());
+            int footerY = listTop + m.rowsPerColumn() * (rowH + HudLayout.SEPARATOR) + 1;
+            g.text(font, more, (m.width() - font.width(more)) / 2, footerY, alpha(GRAY, textAlpha), true);
+        }
+
         pose.popMatrix();
+    }
+
+    /** 右侧琥珀色胶囊：返回文本右对齐，底/字都按 alpha 淡化。 */
+    private static void drawCapsule(GuiGraphicsExtractor g, Font font, int rightX, int y, String text,
+                                    int textAlpha) {
+        int w = font.width(text) + 8;
+        int h = 11;
+        int x = rightX - w;
+        // 用两个叠加的矩形近似圆角胶囊
+        g.fill(x + 2, y, x + w - 2, y + h, alpha(AMBER, 56));
+        g.fill(x, y + 2, x + w, y + h - 2, alpha(AMBER, 56));
+        g.text(font, text, x + 4, y + 2, alpha(AMBER_TEXT, Math.max(textAlpha, 200)), true);
+    }
+
+    /** 迷你清单图标（16×16）：深底 + 三条横线 + 一个勾。 */
+    private static void drawMiniIcon(GuiGraphicsExtractor g, int x, int y, int textAlpha) {
+        g.fill(x, y, x + 16, y + 16, alpha(0x1F2937, textAlpha));
+        g.fill(x + 1, y + 1, x + 15, y + 2, alpha(WHITE, textAlpha / 2));
+        for (int i = 0; i < 3; i++) {
+            int ly = y + 4 + i * 4;
+            g.fill(x + 3, ly, x + 13, ly + 1, alpha(WHITE, textAlpha * 3 / 4));
+        }
+        g.fill(x + 10, y + 9, x + 12, y + 11, alpha(GREEN, textAlpha));
+        g.fill(x + 11, y + 11, x + 13, y + 13, alpha(GREEN, textAlpha));
+    }
+
+    /** 进度条渐变：蓝 → 绿，按 8 段线性插值（guiGraphics 只有纯色 fill）。 */
+    private static void drawGradient(GuiGraphicsExtractor g, int x, int y, int width, int height,
+                                     int alpha) {
+        if (width <= 0) {
+            return;
+        }
+        int segments = Math.max(1, Math.min(16, width));
+        for (int i = 0; i < segments; i++) {
+            int sx = x + width * i / segments;
+            int ex = x + width * (i + 1) / segments;
+            float t = segments == 1 ? 0f : (float) i / (segments - 1);
+            g.fill(sx, y, ex, y + height, alpha(lerp(BLUE, GREEN, t), alpha));
+        }
+    }
+
+    private static int lerp(int from, int to, float t) {
+        int r = (int) (((from >> 16) & 0xFF) + (((to >> 16) & 0xFF) - ((from >> 16) & 0xFF)) * t);
+        int gg = (int) (((from >> 8) & 0xFF) + (((to >> 8) & 0xFF) - ((from >> 8) & 0xFF)) * t);
+        int b = (int) ((from & 0xFF) + ((to & 0xFF) - (from & 0xFF)) * t);
+        return (r << 16) | (gg << 8) | b;
+    }
+
+    /** 圆角矩形：两个交叉矩形近似（左右圆角 + 上下圆角）。 */
+    private static void roundedRect(GuiGraphicsExtractor g, int x, int y, int w, int h, int radius,
+                                    int argb) {
+        g.fill(x + radius, y, x + w - radius, y + h, argb);
+        g.fill(x, y + radius, x + w, y + h - radius, argb);
+    }
+
+    private static void border(GuiGraphicsExtractor g, int w, int h, int argb) {
+        g.fill(0, 0, w, 1, argb);
+        g.fill(0, h - 1, w, h, argb);
+        g.fill(0, 0, 1, h, argb);
+        g.fill(w - 1, 0, w, h, argb);
     }
 
     /** 把设置的缩放乘到面板上，但保证不超出屏幕（左上角锚点不动）。 */
@@ -157,10 +249,10 @@ public final class StockupHud {
 
     /** 面板占位尺寸（给检索面板/其它 HUD 让位用）。 */
     public static int panelWidth() {
-        return HudModel.COLUMN_COUNT * COL_WIDTH;
+        return HudLayout.MAX_COLUMN_WIDTH * HudLayout.MAX_COLUMNS;
     }
 
     public static int panelHeight() {
-        return HEADER_HEIGHT + HudModel.ROWS_PER_COLUMN * ROW_HEIGHT;
+        return HudLayout.metrics(HudModel.MAX_ROWS, HudSettings.DEFAULT_MAX_ROWS, false, 0).height();
     }
 }

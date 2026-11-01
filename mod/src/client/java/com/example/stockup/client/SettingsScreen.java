@@ -4,6 +4,9 @@ import com.example.stockup.core.HudSettings;
 import com.example.stockup.core.KeyBindings;
 import com.example.stockup.core.KeyCombo;
 import com.example.stockup.core.ModSession;
+import com.example.stockup.core.Reconnect;
+import com.example.stockup.core.SecretMask;
+import com.example.stockup.core.SettingsTab;
 import com.example.stockup.core.StockupCommand;
 import com.example.stockup.core.StockupKeysInfo;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -16,16 +19,16 @@ import org.lwjgl.glfw.GLFW;
 import java.util.List;
 
 /**
- * 设置界面（1.2.0）：HUD 外观 + **快捷键**，所有改动即时生效并写回 {@code config/stockup.json}。
+ * 设置界面（1.3.0）：四个标签页 —— 外观 / 快捷键 / 连接与配对 / 关于。
  *
- * <p>可改：HUD 显示、透明度（5% 步进）、缩放（0.1× 步进）、每列行数、背景板、排序、
- * 三个快捷键（点右边按钮进入「按下新的组合键…」捕获态，支持 Ctrl/Alt/Shift + 任意键，Esc 取消）。
- * 只读：baseUrl / token 状态 / UUID / 配对状态（改这些仍走 {@code /stockup url|token}）。
+ * <p>所有改动即时生效并写回 {@code config/stockup.json}；连接与配对页只读（改 token 不在这里做，
+ * 避免误操作），只提供「立即重连」与「打开任务大图」两个按钮。
  */
 public class SettingsScreen extends Screen {
 
-    private static final int PANEL_W = 460;
+    private static final int PANEL_W = 470;
     private static final int PAD = 8;
+    private static final int TAB_H = 18;
     private static final int DIM = 0xC0000000;
     private static final int PANEL_BG = 0xF0121418;
     private static final int HEADER_BG = 0xFF232833;
@@ -35,14 +38,17 @@ public class SettingsScreen extends Screen {
     private static final int GREEN = 0xFF5BD75B;
     private static final int ORANGE = 0xFFFFA033;
     private static final int WARN = 0xFFE8C24D;
+    private static final int LINK = 0xFF7FB2FF;
+
+    private static final String PROJECT_URL = "https://github.com/";
 
     private final ModSession session;
     private final Screen parent;
+    private SettingsTab tab = SettingsTab.defaultTab();
     private int panelX;
     private int panelY;
     private int panelH;
 
-    /** 正在捕获新组合键的动作；null = 不在捕获态。 */
     private StockupKeysInfo.KeyAction capturing;
     private String toast = "";
     private long toastUntil;
@@ -76,46 +82,31 @@ public class SettingsScreen extends Screen {
     @Override
     protected void init() {
         panelX = (width - PANEL_W) / 2;
-        panelH = Math.max(260, height - 60);
+        panelH = Math.max(280, height - 50);
         panelY = (height - panelH) / 2;
 
-        HudSettings s = settings();
-        int x = panelX + 150;
-        int y = panelY + 30;
-
-        addRenderableWidget(toggle(x, y, 96, "HUD：" + (s.visible() ? "显示" : "隐藏"),
-                () -> s.withVisible(!settings().visible())));
-
-        addRenderableWidget(step(x, y + 24, "-", () -> settings().stepOpacity(-1)));
-        addRenderableWidget(step(x + 28, y + 24, "+", () -> settings().stepOpacity(1)));
-        addRenderableWidget(step(x + 56, y + 24, "重置", () -> settings().withOpacity(HudSettings.DEFAULT_OPACITY)));
-
-        addRenderableWidget(step(x, y + 48, "-", () -> settings().stepScale(-1)));
-        addRenderableWidget(step(x + 28, y + 48, "+", () -> settings().stepScale(1)));
-        addRenderableWidget(step(x + 56, y + 48, "重置", () -> settings().withScale(HudSettings.DEFAULT_SCALE)));
-
-        addRenderableWidget(toggle(x, y + 72, 96, "行数：" + s.maxRows(), () -> settings().nextMaxRows()));
-        addRenderableWidget(toggle(x, y + 96, 96, "背景板：" + (s.showBackground() ? "开" : "关"),
-                () -> settings().withShowBackground(!settings().showBackground())));
-        addRenderableWidget(toggle(x, y + 120, 96, "排序：" + s.sort().displayName(),
-                () -> settings().withSort(settings().sort().next())));
-
-        // 快捷键三行：点一下就进捕获态
-        int keyY = y + 150;
-        for (StockupKeysInfo.KeyAction action : StockupKeysInfo.KeyAction.values()) {
-            String label = capturing == action ? "按下新的组合键…"
-                    : StockupKeys.displayCombo(action, bindings());
-            Button button = Button.builder(Component.literal(label), b -> {
-                capturing = action;
-                showToast("按下新的组合键（Ctrl/Alt/Shift + 任意键），Esc 取消");
+        int tabX = panelX + PAD;
+        int tabY = panelY + 24;
+        int tabW = (PANEL_W - PAD * 2 - 3 * 4) / 4;
+        for (SettingsTab value : SettingsTab.values()) {
+            Button button = Button.builder(Component.literal(value.label()), b -> {
+                tab = value;
+                capturing = null;
                 rebuildWidgets();
-            }).bounds(x, keyY, 150, 18).build();
-            button.active = editable();
+            }).bounds(tabX, tabY, tabW, TAB_H).build();
+            button.active = tab != value;
             addRenderableWidget(button);
-            keyY += 22;
+            tabX += tabW + 4;
         }
 
-        Button reset = Button.builder(Component.literal("恢复默认"), b -> {
+        switch (tab) {
+            case APPEARANCE -> initAppearance();
+            case KEYS -> initKeys();
+            case CONNECTION -> initConnection();
+            case ABOUT -> initAbout();
+        }
+
+        addRenderableWidget(Button.builder(Component.literal("恢复默认"), b -> {
             apply(HudSettings.defaults());
             if (editable()) {
                 for (StockupKeysInfo.KeyAction action : StockupKeysInfo.KeyAction.values()) {
@@ -123,28 +114,90 @@ public class SettingsScreen extends Screen {
                 }
             }
             rebuildWidgets();
-        }).bounds(panelX + PAD, panelY + panelH - 26, 82, 20).build();
-        reset.active = editable();
-        addRenderableWidget(reset);
+        }).bounds(panelX + PAD, panelY + panelH - 26, 82, 20).build());
 
         addRenderableWidget(Button.builder(Component.literal("返回"), b -> back())
                 .bounds(panelX + PANEL_W - PAD - 82, panelY + panelH - 26, 82, 20).build());
     }
 
-    private Button toggle(int x, int y, int w, String label, java.util.function.Supplier<HudSettings> next) {
+    private int contentY() {
+        return panelY + 24 + TAB_H + 10;
+    }
+
+    private void initAppearance() {
+        HudSettings s = settings();
+        int x = panelX + 150;
+        int y = contentY();
+        addRenderableWidget(button(x, y, 96, "HUD：" + (s.visible() ? "显示" : "隐藏"),
+                () -> settings().withVisible(!settings().visible())));
+        addRenderableWidget(button(x, y + 24, 24, "-", () -> settings().stepOpacity(-1)));
+        addRenderableWidget(button(x + 28, y + 24, 24, "+", () -> settings().stepOpacity(1)));
+        addRenderableWidget(button(x + 56, y + 24, 44, "重置",
+                () -> settings().withOpacity(HudSettings.DEFAULT_OPACITY)));
+        addRenderableWidget(button(x, y + 48, 24, "-", () -> settings().stepScale(-1)));
+        addRenderableWidget(button(x + 28, y + 48, 24, "+", () -> settings().stepScale(1)));
+        addRenderableWidget(button(x + 56, y + 48, 44, "重置",
+                () -> settings().withScale(HudSettings.DEFAULT_SCALE)));
+        addRenderableWidget(button(x, y + 72, 96, "行数：" + s.maxRows(), () -> settings().nextMaxRows()));
+        addRenderableWidget(button(x, y + 96, 96, "紧凑模式：" + (s.compact() ? "开" : "关"),
+                () -> settings().toggleCompact()));
+        addRenderableWidget(button(x, y + 120, 96, "背景板：" + (s.showBackground() ? "开" : "关"),
+                () -> settings().withShowBackground(!settings().showBackground())));
+        addRenderableWidget(button(x, y + 144, 96, "排序：" + s.sort().displayName(),
+                () -> settings().withSort(settings().sort().next())));
+    }
+
+    private void initKeys() {
+        int x = panelX + 150;
+        int y = contentY() + 8;
+        for (StockupKeysInfo.KeyAction action : StockupKeysInfo.KeyAction.values()) {
+            String label = capturing == action ? "按下新的组合键…"
+                    : StockupKeys.displayCombo(action, bindings());
+            Button button = Button.builder(Component.literal(label), b -> {
+                capturing = action;
+                showToast("按下新的组合键（Ctrl/Alt/Shift + 任意键），Esc 取消");
+                rebuildWidgets();
+            }).bounds(x, y, 150, 18).build();
+            button.active = editable();
+            addRenderableWidget(button);
+            y += 22;
+        }
+    }
+
+    private void initConnection() {
+        int y = contentY() + 78;
+        Button reconnect = Button.builder(Component.literal("立即重连"), b -> {
+            if (session != null) {
+                session.reconnectAsync();
+                showToast("正在重连…结果会打到聊天栏");
+            }
+        }).bounds(panelX + PAD, y, 90, 18).build();
+        reconnect.active = editable();
+        addRenderableWidget(reconnect);
+
+        Button board = Button.builder(Component.literal("打开任务大图"), b -> {
+            if (session != null) {
+                StockupClient.openBoard();
+            }
+        }).bounds(panelX + PAD + 96, y, 110, 18).build();
+        board.active = editable();
+        addRenderableWidget(board);
+    }
+
+    private void initAbout() {
+        int y = contentY() + 70;
+        addRenderableWidget(Button.builder(Component.literal("打开项目主页"), b -> {
+            if (minecraft != null) {
+                net.minecraft.util.Util.getPlatform().openUri(PROJECT_URL);
+            }
+        }).bounds(panelX + PAD, y, 110, 18).build());
+    }
+
+    private Button button(int x, int y, int w, String label, java.util.function.Supplier<HudSettings> next) {
         Button button = Button.builder(Component.literal(label), b -> {
             apply(next.get());
             rebuildWidgets();
         }).bounds(x, y, w, 18).build();
-        button.active = editable();
-        return button;
-    }
-
-    private Button step(int x, int y, String label, java.util.function.Supplier<HudSettings> next) {
-        Button button = Button.builder(Component.literal(label), b -> {
-            apply(next.get());
-            rebuildWidgets();
-        }).bounds(x, y, label.length() > 1 ? 44 : 24, 18).build();
         button.active = editable();
         return button;
     }
@@ -178,51 +231,19 @@ public class SettingsScreen extends Screen {
     public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, width, height, DIM);
         g.fill(panelX, panelY, panelX + PANEL_W, panelY + panelH, PANEL_BG);
-        g.fill(panelX, panelY, panelX + PANEL_W, panelY + 24, HEADER_BG);
-        g.text(font, "备货清单设置", panelX + PAD, panelY + 8, TEXT, true);
-        g.text(font, "改完立即生效并写回 config/stockup.json", panelX + PAD + 92, panelY + 8, TEXT_DIM, true);
+        g.fill(panelX, panelY, panelX + PANEL_W, panelY + 22, HEADER_BG);
+        g.text(font, "备货清单设置", panelX + PAD, panelY + 7, TEXT, true);
+        g.text(font, "改完立即生效并写回 config/stockup.json", panelX + PAD + 92, panelY + 7, TEXT_DIM, true);
 
-        HudSettings s = settings();
-        int y = panelY + 30;
-        g.text(font, "HUD 显示", panelX + PAD, y + 5, TEXT, true);
-        g.text(font, "透明度", panelX + PAD, y + 29, TEXT, true);
-        g.text(font, percent(s.opacity()), panelX + 150 + 104, y + 29, GREEN, true);
-        g.text(font, "缩放", panelX + PAD, y + 53, TEXT, true);
-        g.text(font, String.format("%.2f×", s.scale()), panelX + 150 + 104, y + 53, GREEN, true);
-        g.text(font, "每列行数", panelX + PAD, y + 77, TEXT, true);
-        g.text(font, "背景板", panelX + PAD, y + 101, TEXT, true);
-        g.text(font, "排序方式", panelX + PAD, y + 125, TEXT, true);
+        String current = "当前页：" + tab.label();
+        g.text(font, current, panelX + PANEL_W - PAD - font.width(current), panelY + 7, TEXT_DIM, true);
 
-        // 快捷键区块
-        int keyY = y + 150;
-        g.fill(panelX + 4, keyY - 10, panelX + PANEL_W - 4, keyY - 9, 0x40FFFFFF);
-        for (StockupKeysInfo.KeyAction action : StockupKeysInfo.KeyAction.values()) {
-            g.fill(panelX + 4, keyY, panelX + 146, keyY + 18,
-                    capturing == action ? 0xFF3A4A2A : ROW_BG);
-            g.text(font, action.label(), panelX + PAD, keyY + 5, TEXT, true);
-            keyY += 22;
+        switch (tab) {
+            case APPEARANCE -> drawAppearance(g);
+            case KEYS -> drawKeys(g);
+            case CONNECTION -> drawConnection(g);
+            case ABOUT -> drawAbout(g);
         }
-
-        if (!editable()) {
-            g.text(font, "还没进世界：现在只能看，进世界后才能改", panelX + PAD, keyY + 2, WARN, true);
-        } else if (capturing != null) {
-            g.text(font, "正在捕获「" + capturing.label() + "」的新组合键…（Esc 取消）",
-                    panelX + PAD, keyY + 2, WARN, true);
-        } else {
-            g.text(font, "点右边按钮改键（Ctrl/Alt/Shift + 任意键）", panelX + PAD, keyY + 2, TEXT_DIM, true);
-        }
-
-        // 只读信息
-        StockupCommand.StatusView view = StockupClient.statusView();
-        int infoY = keyY + 16;
-        g.text(font, "只读信息（要改请用 /stockup url|token）", panelX + PAD, infoY, TEXT_DIM, true);
-        g.text(font, "baseUrl：" + view.baseUrl() + "（" + view.baseUrlSource() + "）",
-                panelX + PAD, infoY + 12, TEXT, true);
-        g.text(font, "令牌：" + (view.tokenConfigured() ? "已配置（" + view.tokenSource() + "）" : "未配置"),
-                panelX + PAD, infoY + 24, view.tokenConfigured() ? GREEN : ORANGE, true);
-        g.text(font, "UUID：" + view.playerUuid(), panelX + PAD, infoY + 36, TEXT, true);
-        g.text(font, "配对：" + view.pairText(), panelX + PAD, infoY + 48,
-                view.bound() ? GREEN : ORANGE, true);
 
         if (!toast.isEmpty() && System.currentTimeMillis() < toastUntil) {
             int tw = font.width(toast) + 12;
@@ -233,8 +254,76 @@ public class SettingsScreen extends Screen {
         }
     }
 
-    private static String percent(double value) {
-        return Math.round(value * 100.0) + "%";
+    private void drawAppearance(GuiGraphicsExtractor g) {
+        HudSettings s = settings();
+        int y = contentY();
+        g.text(font, "HUD 显示", panelX + PAD, y + 5, TEXT, true);
+        g.text(font, "透明度", panelX + PAD, y + 29, TEXT, true);
+        g.text(font, Math.round(s.opacity() * 100) + "%", panelX + 150 + 104, y + 29, GREEN, true);
+        g.text(font, "缩放", panelX + PAD, y + 53, TEXT, true);
+        g.text(font, String.format("%.2f×", s.scale()), panelX + 150 + 104, y + 53, GREEN, true);
+        g.text(font, "每列行数", panelX + PAD, y + 77, TEXT, true);
+        g.text(font, "紧凑模式", panelX + PAD, y + 101, TEXT, true);
+        g.text(font, "行高 " + s.rowHeight() + "px", panelX + 150 + 104, y + 101, TEXT_DIM, true);
+        g.text(font, "背景板", panelX + PAD, y + 125, TEXT, true);
+        g.text(font, "排序方式", panelX + PAD, y + 149, TEXT, true);
+        g.text(font, "（透明度 5% 一档、缩放 0.1× 一档；左上锚点固定，放大不会跑出屏幕）",
+                panelX + PAD, y + 170, TEXT_DIM, true);
+    }
+
+    private void drawKeys(GuiGraphicsExtractor g) {
+        int y = contentY() + 8;
+        g.text(font, "三个快捷键，点右边按钮改键", panelX + PAD, contentY() - 4, TEXT_DIM, true);
+        for (StockupKeysInfo.KeyAction action : StockupKeysInfo.KeyAction.values()) {
+            g.fill(panelX + 4, y, panelX + 146, y + 18, capturing == action ? 0xFF3A4A2A : ROW_BG);
+            g.text(font, action.label(), panelX + PAD, y + 5, TEXT, true);
+            y += 22;
+        }
+        if (!editable()) {
+            g.text(font, "还没进世界：现在只能看，进世界后才能改", panelX + PAD, y + 6, WARN, true);
+        } else if (capturing != null) {
+            g.text(font, "正在捕获「" + capturing.label() + "」：按下 Ctrl/Alt/Shift + 任意键，Esc 取消",
+                    panelX + PAD, y + 6, WARN, true);
+        } else {
+            g.text(font, "冲突提示：目标键被别的模组占用时会显示占用者（修饰键前缀无法检测）",
+                    panelX + PAD, y + 6, TEXT_DIM, true);
+        }
+    }
+
+    private void drawConnection(GuiGraphicsExtractor g) {
+        StockupCommand.StatusView view = StockupClient.statusView();
+        int y = contentY();
+        g.text(font, "连接与配对（只读；改连接请用 /stockup url|token）", panelX + PAD, y, TEXT_DIM, true);
+        g.text(font, "baseUrl：" + view.baseUrl() + "（" + view.baseUrlSource() + "）",
+                panelX + PAD, y + 16, TEXT, true);
+        g.text(font, "令牌：" + SecretMask.describe(StockupClient.rawToken(), view.tokenSource()),
+                panelX + PAD, y + 30, view.tokenConfigured() ? GREEN : ORANGE, true);
+        g.text(font, "UUID：" + view.playerUuid(), panelX + PAD, y + 44, TEXT, true);
+        g.text(font, "配对：" + view.pairText(), panelX + PAD, y + 58,
+                view.bound() ? GREEN : ORANGE, true);
+        g.text(font, "怎么配对：网页上领配对码 → 游戏里 /stockup bind <码>", panelX + PAD, y + 104, TEXT_DIM, true);
+        g.text(font, "改地址：/stockup url <地址>　改令牌：/stockup token <令牌>（会写回配置文件）",
+                panelX + PAD, y + 116, TEXT_DIM, true);
+    }
+
+    private void drawAbout(GuiGraphicsExtractor g) {
+        int y = contentY();
+        g.text(font, "Stockup Bridge（备货清单）", panelX + PAD, y, TEXT, true);
+        g.text(font, "版本：" + StockupClient.MOD_VERSION + "　模组 id：" + StockupClient.MOD_ID,
+                panelX + PAD, y + 14, TEXT_DIM, true);
+        g.text(font, "MC 版本：" + StockupClient.MC_VERSION + "　纯客户端（不需要装在服务端）",
+                panelX + PAD, y + 28, TEXT_DIM, true);
+        g.text(font, "网页端与模组通过 HTTP 契约连接（" + com.example.stockup.core.Contract.DEFAULT_BASE_URL
+                        + "，鉴权头 " + com.example.stockup.core.Contract.TOKEN_HEADER + "）",
+                panelX + PAD, y + 42, TEXT_DIM, true);
+        g.text(font, "项目主页：" + PROJECT_URL, panelX + PAD, y + 56, LINK, true);
+        g.text(font, "快捷键速查：", panelX + PAD, y + 78, TEXT, true);
+        int ky = y + 92;
+        for (StockupKeysInfo.KeyAction action : StockupKeysInfo.KeyAction.values()) {
+            g.text(font, action.label() + "　" + StockupKeys.displayCombo(action, bindings()),
+                    panelX + PAD + 8, ky, TEXT_DIM, true);
+            ky += 14;
+        }
     }
 
     // ------------------------------------------------------------ 输入
@@ -249,7 +338,6 @@ public class SettingsScreen extends Screen {
                 rebuildWidgets();
                 return true;
             }
-            // 只按修饰键不算，继续等
             if (key == GLFW.GLFW_KEY_LEFT_CONTROL || key == GLFW.GLFW_KEY_RIGHT_CONTROL
                     || key == GLFW.GLFW_KEY_LEFT_SHIFT || key == GLFW.GLFW_KEY_RIGHT_SHIFT
                     || key == GLFW.GLFW_KEY_LEFT_ALT || key == GLFW.GLFW_KEY_RIGHT_ALT) {
@@ -260,6 +348,11 @@ public class SettingsScreen extends Screen {
             StockupKeysInfo.KeyAction action = capturing;
             capturing = null;
             applyKey(action, combo, true);
+            rebuildWidgets();
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_TAB) {
+            tab = tab.next();
             rebuildWidgets();
             return true;
         }
@@ -281,9 +374,19 @@ public class SettingsScreen extends Screen {
         return false;
     }
 
-    /** 设置项顺序（给文档/自测参考）。 */
-    public static List<String> items() {
-        return List.of("HUD 显示", "透明度", "缩放", "每列行数", "背景板", "排序方式",
-                "快捷键：备货大图", "快捷键：模组设置", "快捷键：隐藏/显示 HUD");
+    /** 页签顺序（给文档/自测参考）。 */
+    public static List<String> tabs() {
+        return List.of(SettingsTab.APPEARANCE.label(), SettingsTab.KEYS.label(),
+                SettingsTab.CONNECTION.label(), SettingsTab.ABOUT.label());
+    }
+
+    /** 当前标签页（自测可读）。 */
+    public SettingsTab currentTab() {
+        return tab;
+    }
+
+    /** 重连结果文案（与 core 同一份逻辑，界面直接用）。 */
+    static String reconnectText(com.example.stockup.core.Contract.HandshakeResp resp, int status) {
+        return Reconnect.resultText(resp, status);
     }
 }

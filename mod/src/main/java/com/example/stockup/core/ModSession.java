@@ -310,6 +310,31 @@ public final class ModSession {
         tick();
     }
 
+    /**
+     * 设置界面「立即重连」（1.3.0）：同步发一次 handshake 并更新配对状态，返回结果文案。
+     * 网络异常也返回文案（不抛），方便界面直接显示。
+     */
+    public String reconnectNow() {
+        Contract.HandshakeReq req = Reconnect.request(playerUuid, playerName, mcVersion, modVersion);
+        try {
+            Contract.HandshakeResp resp = client.handshake(req);
+            lastHandshake = resp;
+            pairStatus = resp.bound() ? PairStatus.BOUND : PairStatus.UNBOUND;
+            boundName = resp.playerName() == null ? playerName : resp.playerName();
+            status = resp.bound() ? "已连接" : "已连接·未配对";
+            return Reconnect.resultText(resp, 0);
+        } catch (BridgeClient.BridgeException e) {
+            pairStatus = PairStatus.OFFLINE;
+            status = e.offline() ? "离线" : ("错误 " + e.statusCode());
+            return Reconnect.resultText(null, e.statusCode());
+        }
+    }
+
+    /** 命令/界面线程用：后台重连，结果打到消息队列。 */
+    public void reconnectAsync() {
+        executor.execute(() -> message = reconnectNow());
+    }
+
     // ---------------------------------------------------------------- 快捷键绑定（1.2.0）
 
     public KeyBindings keyBindings() {
