@@ -103,8 +103,13 @@ curl.exe -s http://127.0.0.1:8787/api/health
 
 ### 2.1 `POST /api/v1/projects` — 上传 `.litematic`（`multipart/form-data`，字段名 **`file`**）
 - 入参（form-data）：`file`（必填，文件）；`uploader`（可选，默认 `zxdnb`）；`name`（可选，覆盖项目名）
-- 出参：`{ ok, projectId, fileName, materialCount, materialKinds, selfCheck: { ok, errors }, parseMs }`
-  - `materialCount` = 非空气方块总数（= `Metadata.TotalBlocks`）；`materialKinds` = 材料种数
+- 出参：`{ ok, projectId, fileName, materialCount, materialKinds, blockKinds, selfCheck: { ok, errors }, parseMs }`
+  - `materialCount` = 非空气方块总数（= `Metadata.TotalBlocks`）
+  - `materialKinds` = **材料种数**（按投影 mod 的口径 = `Block.asItem()` 归并后）
+  - `blockKinds` = 投影里出现的**方块种数**（归并前；通常 ≥ materialKinds）
+- **材料身份口径（照 Litematica 26.2）**：材料 = 方块的**物品形态**（`Block.asItem()`），液体特判成桶/炼药锅；
+  同一物品的多个方块 id 合成一行（红石线→红石、墙上告示牌→告示牌、海带植株→海带、盆栽→花盆…），
+  **数量仍是方块个数累加，不做合成折算**。归一表在 `src/shared/materialItems.ts`。
 - 失败：`400 missing_file_field`；`422 {"error":"self_check_failed","details":[...]}`（哨兵不过就不入库）
 - 上传成功后该项目自动成为**当前项目**。
 ```bash
@@ -240,6 +245,9 @@ curl.exe -s http://127.0.0.1:8787/api/console/projects/1/materials   # 拿 mater
   "confirmedPercent": 3.3, // 双端确认 / cap × 100（信息字段，新增；不参与完成判定）
   "over": true,          // 已入库 > cap（P24 新增）
   "surplus": 40,         // max(0, delivered - cap)（P24 新增，前端显示「超额 +N」）
+  "blockIds": ["redstone_wire"],           // 投影里构成这一行材料的方块（材料=物品形态，可能有多个）
+  "sources": [{ "blockId": "redstone_wire", "count": 123 }],  // 同上，带个数（tooltip 溯源用）
+  "note": "花盆×1 + 蒲公英×1",              // 构成备注（盆栽那类才有，否则 null）
   "claimers": ["zxdnb"], // 派发人昵称数组（空 = 未派发）
   "status": "idle"       // idle 未派发 / active 进行中 / done 已完成（delivered >= cap）
 }

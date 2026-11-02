@@ -46,6 +46,8 @@ import { msConfigFromEnv, msConfigured, msPoll, msSetupHint, msStart } from './m
 import { parseLitematicBuffer, selfCheck } from './litematic.js'
 import { parseMultipart } from './multipart.js'
 import { categoryOf, loadLibraryNames, nameZh } from '../shared/materials.js'
+import { aggregateByMaterialItem, summarizeMaterial, type BlockSource } from '../shared/materialItems.js'
+import { rekeyMaterialsToItems } from './rekey.js'
 import { toBoxStackItem } from '../shared/units.js'
 
 export const APP_VERSION = '1.0.0'
@@ -181,10 +183,23 @@ function claimHandler (ctx: Ctx): unknown {
   }
 }
 
+function materialSources (m: { block_ids: string | null; material_id: string; demand: number }): BlockSource[] {
+  if (m.block_ids) {
+    try {
+      const parsed = JSON.parse(m.block_ids) as BlockSource[]
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed
+    } catch {
+      /* 坏数据就按单方块处理 */
+    }
+  }
+  return [{ blockId: m.material_id, count: m.demand }]
+}
+
 function materialView (m: ReturnType<typeof listMaterials>[number], claimerNames: Map<string, string[]>) {
   const remaining = Math.max(0, m.cap - m.taken)
   const rawPercent = m.cap > 0 ? Math.round((m.delivered / m.cap) * 1000) / 10 : 0
   const surplus = Math.max(0, m.delivered - m.cap)
+  const sources = materialSources(m)
   return {
     materialId: m.material_id,
     nameZh: m.name_zh,
@@ -208,6 +223,11 @@ function materialView (m: ReturnType<typeof listMaterials>[number], claimerNames
     over: surplus > 0,
     /** 超出的数量 = max(0, delivered - cap) */
     surplus,
+    /** 投影里构成这一行材料的方块（溯源：redstone_wire×123 …） */
+    blockIds: sources.map((s) => s.blockId),
+    sources,
+    /** 构成备注（盆栽：花盆×1 + 蒲公英×1） */
+    note: m.note ?? null,
     claimers: claimerNames.get(m.material_id) ?? [],
     status: m.delivered >= m.cap && m.cap > 0 ? 'done' : m.taken > 0 || m.delivered > 0 ? 'active' : 'idle'
   }
@@ -568,6 +588,7 @@ async function uploadProject (ctx: Ctx): Promise<unknown> {
   const check = selfCheck(parsed)
   if (!check.ok) throw new HttpError(422, { ok: false, error: 'self_check_failed', details: check.errors })
   const baseName = fileName.replace(/\.litematic$/i, '')
+  const aggregated = aggregateByMaterialItem(parsed.materials, (id) => nameZh(id))
   const pid = insertProject(ctx.app.db, {
     fileName,
     name: parsed.name || baseName,
@@ -578,12 +599,20 @@ async function uploadProject (ctx: Ctx): Promise<unknown> {
     volume: parsed.enclosingSize,
     regionCount: parsed.regionCount,
     multiplier: 1.25,
-    materials: parsed.materials.map((m) => ({
-      materialId: m.id,
-      nameZh: nameZh(m.id),
-      category: categoryOf(m.id),
-      demand: m.count
-    }))
+    // 材料身份照投影 mod（Litematica）的口径：**Block.asItem()**（物品形态），
+    // 同一物品的多个方块 id 合成一行（红石线→红石、墙告示牌→告示牌、海带植株→海带…），
+    // 数量仍是方块个数累加（不做合成折算）。
+    materials: aggregated.map((agg) => {
+      const summary = summarizeMaterial(agg.materialId, agg.sources, (id) => nameZh(id))
+      return {
+        materialId: agg.materialId,
+        nameZh: summary.nameZh,
+        category: categoryOf(agg.materialId),
+        demand: agg.demand,
+        sources: agg.sources,
+        note: summary.note
+      }
+    })
   })
   // 最近上传的项目自动成为当前项目（"最近更新的项目优先显示"）
   setCurrentProject(ctx.app.db, pid)
@@ -592,7 +621,9 @@ async function uploadProject (ctx: Ctx): Promise<unknown> {
     projectId: pid,
     fileName,
     materialCount: parsed.countedBlocks,
-    materialKinds: parsed.kinds,
+    /** 材料种数（按物品归并后）；blockKinds 是投影里的方块种数 */
+    materialKinds: aggregated.length,
+    blockKinds: parsed.kinds,
     selfCheck: check,
     parseMs: parsed.parseMs
   }
@@ -918,6 +949,20 @@ export async function startServer (opts: {
   // 图标库中文名（全量 2700+）→ 刷新历史数据里还是英文 id 的材料名
   const loaded = loadIconLibraryNames()
   if (loaded) console.log(`[方块清单] 已载入图标库中文名 ${loaded} 条`)
+
+  // 材料身份照投影 mod 的口径（Block.asItem()）：把库里还是"方块 id"的行归并一次。
+  // 有认领/入库记录的行整组跳过，绝不动玩家的账。
+  try {
+    const rk = rekeyMaterialsToItems(app.db, (id) => nameZh(id), (id) => categoryOf(id))
+    if (rk.renamed || rk.merged) {
+      console.log(
+        `[方块清单] 材料已按投影口径归并：改名 ${rk.renamed} 行、合并 ${rk.merged} 行${rk.skipped ? `（跳过 ${rk.skipped} 组有认领记录的）` : ''}`
+      )
+    }
+  } catch (err) {
+    console.warn('[方块清单] 材料归并失败：', (err as Error).message)
+  }
+
   const fixed = backfillMaterialNames(app.db)
   if (fixed) console.log(`[方块清单] 已用图标库刷新 ${fixed} 条材料名`)
 

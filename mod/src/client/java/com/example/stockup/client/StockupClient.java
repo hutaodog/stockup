@@ -60,7 +60,7 @@ public class StockupClient implements ClientModInitializer {
     public static final String MOD_ID = "stockup";
     /** 目标 MC 版本（任务书 §5：视频里是 26.1.2，按用户当前版本 26.2 做）。 */
     public static final String MC_VERSION = "26.2";
-    public static final String MOD_VERSION = "1.3.0";
+    public static final String MOD_VERSION = "1.3.1";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 

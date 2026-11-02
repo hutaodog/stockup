@@ -27,8 +27,6 @@ import java.util.List;
  */
 public final class StockupHud {
 
-    private static final int PANEL_X = 4;
-    private static final int PANEL_Y = 4;
     private static final int RADIUS = 5;
 
     private static final int BASE = 0x0E1116;
@@ -49,11 +47,28 @@ public final class StockupHud {
             return;
         }
         HudSettings settings = session == null ? HudSettings.defaults() : session.hudSettings();
-        if (!settings.visible()) {
+        renderWith(g, session, settings, false);
+    }
+
+    /**
+     * 按指定设置绘制（1.3.1：拖动位置界面要用"草稿坐标 + 强制可见"来画同一个面板）。
+     *
+     * @param allowPlaceholder 没有任务数据时画几行占位（位置调整界面用）
+     */
+    public static void renderWith(GuiGraphicsExtractor g, ModSession session, HudSettings settings,
+                                  boolean allowPlaceholder) {
+        if (g == null) {
+            return;
+        }
+        HudSettings safe = settings == null ? HudSettings.defaults() : settings;
+        if (!safe.visible() && !allowPlaceholder) {
             return;
         }
         Font font = Minecraft.getInstance().font;
         HudModel hud = session == null ? HudModel.empty() : session.hud();
+        if (hud.isEmpty() && allowPlaceholder) {
+            hud = placeholderModel();
+        }
 
         // 最长材料名宽度 → 列宽自适应
         int longest = 0;
@@ -61,19 +76,20 @@ public final class StockupHud {
             longest = Math.max(longest, font.width(row.line1()));
         }
         int nameBudget = HudLayout.MAX_COLUMN_WIDTH - (HudLayout.PAD * 2 + HudLayout.ICON + 4 + 44);
-        HudLayout.Metrics m = HudLayout.metrics(hud.total(), settings.maxRows(), settings.compact(), longest);
+        HudLayout.Metrics m = HudLayout.metrics(hud.total(), safe.maxRows(), safe.compact(), longest);
         List<HudModel.Row> rows = hud.visibleRows(m.visibleItems());
 
-        int bgAlpha = (int) Math.round(settings.opacity() * 0.72 * 255.0);
-        int textAlpha = (int) Math.round(Math.max(0.35, settings.opacity()) * 255.0);
-        float scale = fitScale(g, settings.scale(), m.width(), m.height());
+        int bgAlpha = (int) Math.round(safe.opacity() * 0.72 * 255.0);
+        int textAlpha = (int) Math.round(Math.max(0.35, safe.opacity()) * 255.0);
+        int[] origin = HudLayout.position(safe, m, g.guiWidth(), g.guiHeight());
+        float scale = fitScale(g, safe.scale(), m.width(), m.height(), origin[0], origin[1]);
 
         var pose = g.pose();
         pose.pushMatrix();
-        pose.translate((float) PANEL_X, (float) PANEL_Y);
+        pose.translate((float) origin[0], (float) origin[1]);
         pose.scale(scale, scale);
 
-        if (settings.showBackground()) {
+        if (safe.showBackground()) {
             roundedRect(g, 0, 0, m.width(), m.height(), RADIUS, alpha(BASE, bgAlpha));
             border(g, m.width(), m.height(), alpha(BORDER, 30));
         }
@@ -170,6 +186,17 @@ public final class StockupHud {
         pose.popMatrix();
     }
 
+    /** 没有任务数据时给位置调整界面用的 3 行占位。 */
+    private static HudModel placeholderModel() {
+        java.util.List<com.example.stockup.core.Contract.TaskDto> tasks = java.util.List.of(
+                new com.example.stockup.core.Contract.TaskDto("minecraft:dirt", "泥土占位", 12094, 0, 2292, 0,
+                        7, 0, 0, false),
+                new com.example.stockup.core.Contract.TaskDto("minecraft:stone", "石头占位", 3520, 0, 1280, 0,
+                        2, 1, 0, false),
+                new com.example.stockup.core.Contract.TaskDto("minecraft:ice", "冰占位", 1102, 0, 1102, 1102,
+                        0, 17, 14, true));
+        return HudModel.build(tasks);
+    }
     /** 右侧琥珀色胶囊：返回文本右对齐，底/字都按 alpha 淡化。 */
     private static void drawCapsule(GuiGraphicsExtractor g, Font font, int rightX, int y, String text,
                                     int textAlpha) {
@@ -231,11 +258,12 @@ public final class StockupHud {
     }
 
     /** 把设置的缩放乘到面板上，但保证不超出屏幕（左上角锚点不动）。 */
-    static float fitScale(GuiGraphicsExtractor g, double wanted, int panelWidth, int panelHeight) {
+    static float fitScale(GuiGraphicsExtractor g, double wanted, int panelWidth, int panelHeight,
+                          int anchorX, int anchorY) {
         int guiWidth = Math.max(1, g.guiWidth());
         int guiHeight = Math.max(1, g.guiHeight());
-        double maxByWidth = (guiWidth - PANEL_X - 2.0) / Math.max(1, panelWidth);
-        double maxByHeight = (guiHeight - PANEL_Y - 2.0) / Math.max(1, panelHeight);
+        double maxByWidth = (guiWidth - anchorX - 2.0) / Math.max(1, panelWidth);
+        double maxByHeight = (guiHeight - anchorY - 2.0) / Math.max(1, panelHeight);
         double maxFit = Math.min(maxByWidth, maxByHeight);
         double effective = Math.min(wanted, maxFit);
         return (float) HudSettings.clamp(effective, HudSettings.MIN_SCALE, HudSettings.MAX_SCALE);

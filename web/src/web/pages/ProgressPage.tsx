@@ -158,11 +158,12 @@ export function ProgressPage ({ data }: { data: ProgressData }): JSX.Element {
                 {materials.map((m) => (
                   <tr key={m.materialId}>
                     <td>
-                      <div className="row">
+                      <div className="row" title={(m.sources ?? []).map((s) => `${s.blockId} ×${s.count}`).join('、')}>
                         <BlockIcon id={m.materialId} name={m.nameZh} size={28} />
                         <div className="col">
                           <b>{m.nameZh}</b>
                           <span className="muted small">{m.materialId}</span>
+                          {m.note && <span className="muted small num">{m.note}</span>}
                         </div>
                       </div>
                     </td>

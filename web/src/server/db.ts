@@ -40,6 +40,7 @@ export interface ProjectRow {
 export interface MaterialRow {
   id: number
   project_id: number
+  /** 材料物品 id（Block.asItem() 口径） */
   material_id: string
   name_zh: string
   category: string
@@ -50,6 +51,10 @@ export interface MaterialRow {
   delivered: number
   last_delta: number
   confirmed: number
+  /** 投影里构成这一行的方块（JSON: [{blockId,count}]） */
+  block_ids: string | null
+  /** 构成备注（盆栽那种） */
+  note: string | null
   updated_at: string
 }
 
@@ -112,6 +117,8 @@ CREATE TABLE IF NOT EXISTS material (
   delivered    INTEGER NOT NULL DEFAULT 0,
   last_delta   INTEGER NOT NULL DEFAULT 0,
   confirmed    INTEGER NOT NULL DEFAULT 0,
+  block_ids    TEXT,
+  note         TEXT,
   updated_at   TEXT    NOT NULL,
   UNIQUE (project_id, material_id)
 );
@@ -198,7 +205,20 @@ export function openDb (dbPath: string): Db {
   const db = new Database(dbPath)
   db.pragma('journal_mode = WAL')
   db.exec(SCHEMA)
+  migrate(db)
   return db
+}
+
+/** 老库补列（SQLite 的 ALTER TABLE 只能加列，正好够用）。 */
+function ensureColumn (db: Db, table: string, column: string, ddl: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`)
+}
+
+function migrate (db: Db): void {
+  // 材料身份改成"物品形态"后，需要记录这一行由投影里哪些方块组成（溯源 / 提示用）
+  ensureColumn(db, 'material', 'block_ids', 'block_ids TEXT')
+  ensureColumn(db, 'material', 'note', 'note TEXT')
 }
 
 /** token 存 web\data\bridge-token.txt，首启自动生成（契约第 4 节）。 */
@@ -350,6 +370,10 @@ export interface NewMaterial {
   nameZh: string
   category: string
   demand: number
+  /** 投影里构成这一行的方块（溯源用） */
+  sources?: Array<{ blockId: string; count: number }>
+  /** 构成备注（盆栽那种） */
+  note?: string | null
 }
 
 export function insertProject (
@@ -393,12 +417,23 @@ export function insertProject (
       })
     const pid = Number(res.lastInsertRowid)
     const ins = db.prepare(
-      `INSERT INTO material (project_id, material_id, name_zh, category, demand, prepared, cap, taken, delivered, last_delta, confirmed, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?)`
+      `INSERT INTO material (project_id, material_id, name_zh, category, demand, prepared, cap, taken, delivered, last_delta, confirmed, block_ids, note, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?)`
     )
     for (const m of i.materials) {
       const prepared = prepareQty(m.demand, i.multiplier)
-      ins.run(pid, m.materialId, m.nameZh, m.category, m.demand, prepared, capFor(prepared, 0), ts)
+      ins.run(
+        pid,
+        m.materialId,
+        m.nameZh,
+        m.category,
+        m.demand,
+        prepared,
+        capFor(prepared, 0),
+        m.sources && m.sources.length > 0 ? JSON.stringify(m.sources) : null,
+        m.note ?? null,
+        ts
+      )
     }
     return pid
   })

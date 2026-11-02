@@ -119,6 +119,21 @@
 - [E46] 测试 122 → **134 例 / 8 文件全绿（skipped 0）**，新增 `tests/static.test.ts` **12 条**：缺失图标/JS → 404 且 body 不含 `<html>`；`/favicon.ico`、`/x.css`、`/x.json`、`/x.map`、`/deep/nested/thing.txt`、`/icons/nothing`、`/assets/nothing` 全 404；`/materials`（Accept text/html）→ 200 HTML；`/materials`（`*/*`）→ 404；真实图标 → `200 image/png` + `max-age=86400`；主包 JS/CSS → 200 + 正确类型 + `max-age=300`；`/icons/index.json` → 200 JSON；`/api/v1/不存在` → 404 JSON。
 - [E47] 实跑三种部署形态（真打端口）：**dev（vite 中间件）**：缺失图标/JS → 404 纯文本、`/materials`(text/html) → 200、`/` → 200、`/api/v1/nope` → 404 JSON、真实图标 → 200 image/png(86400)、`/src/web/main.tsx` → 200；**静态模式（`DSH_WEB_NO_VITE=1`）**：同上且 `/icons/index.json` → 200 JSON；**只解压主包（dist-only，cwd 下没有 `public/`）**：`/icons/block/stone.png` → **404 纯文本**、`/` → 200 HTML、`/assets/index-*.js` → 200 text/javascript。`tsc` 0 error、`build` 通过。
 
+## 改口径：材料身份 = 方块的物品形态（照投影 mod / Litematica 26.2）
+
+- [E48] **用户反馈**："哪里有红石线这种东西？红石就是红石"。管理者反编译 `litematica-fabric-26.2-0.28.8.jar` 核实：`MaterialCache.getItemForStateFromWorld` 取的是 **`Block.asItem()`**（方块的物品形态），液体特判成桶/炼药锅，**数量按方块个数累加、不折算**。
+- [E49] 新增 `src/shared/materialItems.ts`（纯函数，可单测）：
+  · `identityForBlock` / `materialKeyForBlock`：方块 id → 材料物品 id。直接映射（红石线→红石、绊线→线、水→水桶、岩浆→岩浆桶、细雪→细雪桶、三种炼药锅→炼药锅、耕田/土径→泥土、西瓜/南瓜茎→种子、作物→种子、高海草→海草、海带植株→海带、大垂滴叶茎→大垂滴叶、洞穴藤蔓茎→洞穴藤蔓、盆栽→花盆…）+ 家族规则（`*_wall_sign/_wall_hanging_sign/_wall_banner/_wall_torch/_wall_fan/_wall_skull/_wall_head/_candles/_candle_cake`）。
+  · `aggregateByMaterialItem`：按材料物品归并，保留 `sources`（每个方块 id 的个数）与 `blockIds`；**数量只累加不折算**。
+  · `summarizeMaterial`：盆栽显示名「花盆（蒲公英）」/「花盆（多种植物）」+ 构成备注「花盆×3 + 蒲公英×3」。
+- [E50] `db.ts` 加 `material.block_ids` / `material.note` 两列（`openDb` 里用 `PRAGMA table_info` 判重后 `ALTER TABLE`，老库自动补列）。
+- [E51] 上传时按物品归并再入库（`insertProject` 存 sources/note）；`MaterialView` 新增 `blockIds` / `sources` / `note`；上传响应新增 `blockKinds`（方块种数），`materialKinds` 改成**材料种数**。
+- [E52] **存量项目启动自动归并**（`src/server/rekey.ts`）：按物品重新归并/material_kinds 重算；**安全边界**——某组里有 `taken/delivered/confirmed > 0` 或有 claim 行引用的，整组跳过（绝不改玩家账目），启动日志会打印「改名 X 行、合并 Y 行」。
+- [E53] 前端：材料卡片/列表行/进度表在 name 下显示构成备注，整行 `title` 是溯源 tooltip（`由 N 种方块组成：redstone_wire ×123、…`）。
+- [E54] 测试 134 → **149 例 / 9 文件全绿**：新增 `tests/material-items.test.ts` 15 条 —— 红石线→红石（含 `public/icons/item/redstone.png` 存在性）、橡木墙上告示牌→橡木告示牌、高海草→海草、海带植株→海带、水/岩浆→桶、炼药锅、盆栽名+备注、多方块归并 `blockIds` 完整、**41 个墙上告示牌仍是 41（不折算）**、未命中不误伤、以及**端到端**：上传 单输出12gt 后库里没有 `*_wire/_wall_sign/_plant/_stem`、`sum(demand) === 3212`、种数 ≤ 54。
+- [E55] 用户项目实测（**没重置库，直接读现有 `web\data`**）：`2023.6.21海岛别墅教程投影.litematic` 方块 5219、材料 **139 → 124**（归并掉 15 种），`sum(demand)` 仍是 5219；启动归并日志已生效，`project.material_kinds` 同步改成 124。前后对照（12 组 / 22 行差异）见下方清单。
+
+
 
 
 

@@ -50,6 +50,12 @@ export interface MaterialView {
   over: boolean
   /** 超出的数量 = max(0, delivered - cap) */
   surplus: number
+  /** 投影里构成这一行材料的方块 id（材料身份 = 物品形态，可能由多种方块组成） */
+  blockIds: string[]
+  /** 同上，带个数（溯源 tooltip 用） */
+  sources: Array<{ blockId: string; count: number }>
+  /** 构成备注（盆栽：花盆×1 + 蒲公英×1） */
+  note: string | null
   claimers: string[]
   status: 'idle' | 'active' | 'done'
 }

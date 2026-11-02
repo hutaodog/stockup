@@ -455,6 +455,45 @@ const BASE: Record<string, string> = {
   cobbled_deepslate_reserved: '深板岩圆石'
 }
 
+/**
+ * 物品形态的中文名（材料身份是 Block.asItem()，会落到这些物品上）。
+ * 例：红石线 → 红石；绊线 → 线；水 → 水桶；盆栽 → 花盆。
+ */
+const ITEM_NAMES: Record<string, string> = {
+  redstone: '红石',
+  string: '线',
+  water_bucket: '水桶',
+  lava_bucket: '岩浆桶',
+  powder_snow_bucket: '细雪桶',
+  milk_bucket: '奶桶',
+  cauldron: '炼药锅',
+  flower_pot: '花盆',
+  melon_seeds: '西瓜种子',
+  pumpkin_seeds: '南瓜种子',
+  wheat_seeds: '小麦种子',
+  beetroot_seeds: '甜菜种子',
+  carrot: '胡萝卜',
+  potato: '马铃薯',
+  cocoa_beans: '可可豆',
+  sweet_berries: '甜浆果',
+  kelp: '海带',
+  seagrass: '海草',
+  big_dripleaf: '大型垂滴叶',
+  azalea_bush: '杜鹃花丛',
+  flowering_azalea_bush: '盛开的杜鹃花丛',
+  cave_vines: '洞穴藤蔓',
+  twisting_vines: '缠怨藤',
+  weeping_vines: '垂泪藤',
+  dirt: '泥土',
+  fire: '火',
+  soul_fire: '灵魂火',
+  bubble_column: '气泡柱',
+  moving_piston: '移动的活塞',
+  piston_head: '活塞头',
+  end_gateway: '末地折跃门'
+}
+Object.assign(BASE, ITEM_NAMES)
+
 const COLORED: Record<string, string> = {}
 for (const [cKey, cZh] of COLORS) {
   for (const [suffix, tpl] of COLORED_TEMPLATES) {

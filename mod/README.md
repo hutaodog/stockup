@@ -37,7 +37,8 @@ Minecraft **26.2** 纯客户端 Fabric 模组，对接网页端「方块清单�
   "token": "",
   "playerName": "",
   "hud": { "visible": true, "opacity": 0.85, "scale": 1.0, "maxRows": 8,
-           "showBackground": true, "sort": "missingDesc", "compact": false },
+           "showBackground": true, "sort": "missingDesc", "compact": false,
+           "offsetX": 4, "offsetY": 4 },
   "keys": { "openBoard": "ctrl+f7", "openSettings": "ctrl+f9", "toggleHud": "ctrl+f10" }
 }
 ```
@@ -128,6 +129,7 @@ vanilla 的按键绑定只存单键，所以修饰键前缀由模组在运行时
 
 ## 更新日志
 
+* **1.3.1** — HUD 位置可拖拽：`hud.offsetX/offsetY`（默认 4,4，按缩放后尺寸自动夹在屏幕内，屏幕/缩放变化后重新夹）；设置「外观」页新增 `HUD 位置 (x, y)` + 「调整位置…」→ 专门的 `HudPositionScreen`（压暗背景、实时画真实 HUD、高亮描边 + 四角把手、左键拖动、确认/重置默认/取消、Esc 取消还原）。位置换算与草稿状态全在 core（`HudLayout` / `HudPositionDraft`），可单测。
 * **1.3.0** — ① HUD 卡片式重做（圆角面板 + 标题栏 + 渐变进度条 + 琥珀胶囊「缺 z」+ 完成行淡绿 + 分隔线 + 「还有 N 项…」+ 空态），新增**紧凑模式** `hud.compact`；② 设置界面改**四个标签页**（外观 / 快捷键 / 连接与配对 / 关于），连接页 token 掩码 + 「立即重连」；③ 打包新图标（256×256 / 7,772 B）。几何与文案逻辑全在 core 的 `HudLayout`，可单测。
 * **1.2.0** — ① 修「没绑定却显示已配对」：配对状态只认最近一次 `handshake` 的 `bound`，配置里的 `playerName` 只作展示；
   ② 默认快捷键换成实测空闲的 F 区（`Ctrl+F7` 大图 / `Ctrl+F9` 设置 / `Ctrl+F10` HUD），旧默认自动迁移、玩家手改的保留；
@@ -148,8 +150,8 @@ vanilla 的按键绑定只存单键，所以修饰键前缀由模组在运行时
 ```powershell
 $env:JAVA_HOME="C:\Program Files\Java\jdk-25"
 $env:GRADLE_USER_HOME="F:\gradle-home"; $env:TEMP="F:\tmp"; $env:TMP="F:\tmp"
-.\gradlew.bat build   # 出 build\libs\stockup-1.3.0.jar
-.\gradlew.bat test    # JUnit 5（159 例），契约用 com.sun.net.httpserver 真打桩
+.\gradlew.bat build   # 出 build\libs\stockup-1.3.1.jar
+.\gradlew.bat test    # JUnit 5（170 例），契约用 com.sun.net.httpserver 真打桩
 ```
 
 ## License

@@ -197,11 +197,12 @@ export function MaterialsPage (props: {
                         <input type="checkbox" checked={selected.includes(m.materialId)} onChange={() => toggleItem(m.materialId)} />
                       </td>
                       <td>
-                        <div className="row">
+                        <div className="row" title={sourcesTooltip(m)}>
                           <BlockIcon id={m.materialId} name={m.nameZh} size={28} />
                           <div className="col">
                             <b>{m.nameZh}</b>
                             <span className="muted small">{m.materialId}</span>
+                            {m.note && <span className="muted small num">{m.note}</span>}
                           </div>
                         </div>
                       </td>
@@ -237,6 +238,13 @@ export function MaterialsPage (props: {
   )
 }
 
+/** 溯源 tooltip：这一行材料由投影里哪些方块组成（材料身份 = 物品形态，例如红石线 → 红石）。 */
+export function sourcesTooltip (m: MaterialView): string {
+  const list = (m.sources ?? []).map((s) => `${s.blockId} ×${s.count}`).join('、')
+  const head = (m.sources ?? []).length > 1 ? `由 ${m.sources.length} 种方块组成：${list}` : `投影中的方块：${list}`
+  return m.note ? `${head}\n构成：${m.note}` : head
+}
+
 function MaterialCard (props: {
   m: MaterialView
   multiplier: number
@@ -251,7 +259,7 @@ function MaterialCard (props: {
     ? { box: Math.floor(m.demand / 1728), stack: Math.floor((m.demand % 1728) / 64), item: m.demand % 64 }
     : { box, stack, item }
   return (
-    <div className={`mat ${props.selected ? 'sel' : ''}`}>
+    <div className={`mat ${props.selected ? 'sel' : ''}`} title={sourcesTooltip(m)}>
       <span className={`stripe ${m.status}`} />
       <div className="mat-top">
         <input type="checkbox" checked={props.selected} onChange={props.onToggle} style={{ marginTop: 4 }} />
@@ -259,6 +267,7 @@ function MaterialCard (props: {
         <div className="col" style={{ minWidth: 0 }}>
           <span className="mat-name">{m.nameZh}</span>
           <span className="mat-cat">{m.category}</span>
+          {m.note && <span className="muted small num">{m.note}</span>}
         </div>
         <div className="mat-qty">
           <div className="label">{props.showOriginal ? '原始需求' : `备货量 ×${props.multiplier}`}</div>

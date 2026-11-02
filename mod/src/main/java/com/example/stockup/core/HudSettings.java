@@ -18,7 +18,8 @@ import java.util.Map;
  * <b>clamp</b>：{@code opacity ∈ [0,1]}、{@code scale ∈ [0.5,2.0]}、{@code maxRows ∈ {8,12,16}}。
  */
 public record HudSettings(boolean visible, double opacity, double scale, int maxRows,
-                          boolean showBackground, SortMode sort, boolean compact) {
+                          boolean showBackground, SortMode sort, boolean compact,
+                          int offsetX, int offsetY) {
 
     public static final double MIN_OPACITY = 0.0;
     public static final double MAX_OPACITY = 1.0;
@@ -35,17 +36,22 @@ public record HudSettings(boolean visible, double opacity, double scale, int max
     public static final int DEFAULT_MAX_ROWS = 8;
     /** 1.3.0：紧凑模式（行高 18 → 14，字号小一号）。 */
     public static final boolean DEFAULT_COMPACT = false;
+    /** 1.3.1：HUD 左上角锚点的默认坐标（GUI 缩放像素）。 */
+    public static final int DEFAULT_OFFSET_X = 4;
+    public static final int DEFAULT_OFFSET_Y = 4;
 
     public HudSettings {
         opacity = clamp(opacity, MIN_OPACITY, MAX_OPACITY);
         scale = clamp(scale, MIN_SCALE, MAX_SCALE);
         maxRows = snapMaxRows(maxRows);
         sort = sort == null ? SortMode.MISSING_DESC : sort;
+        offsetX = Math.max(0, offsetX);
+        offsetY = Math.max(0, offsetY);
     }
 
     public static HudSettings defaults() {
         return new HudSettings(true, DEFAULT_OPACITY, DEFAULT_SCALE, DEFAULT_MAX_ROWS, true,
-                SortMode.MISSING_DESC, DEFAULT_COMPACT);
+                SortMode.MISSING_DESC, DEFAULT_COMPACT, DEFAULT_OFFSET_X, DEFAULT_OFFSET_Y);
     }
 
     // ------------------------------------------------------------ clamp 工具
@@ -74,11 +80,11 @@ public record HudSettings(boolean visible, double opacity, double scale, int max
     // ------------------------------------------------------------ 改动（不可变）
 
     public HudSettings withVisible(boolean value) {
-        return new HudSettings(value, opacity, scale, maxRows, showBackground, sort, compact);
+        return new HudSettings(value, opacity, scale, maxRows, showBackground, sort, compact, offsetX, offsetY);
     }
 
     public HudSettings withOpacity(double value) {
-        return new HudSettings(visible, value, scale, maxRows, showBackground, sort, compact);
+        return new HudSettings(visible, value, scale, maxRows, showBackground, sort, compact, offsetX, offsetY);
     }
 
     /** 透明度 +/- 一档（5%），到头就停住。 */
@@ -87,7 +93,7 @@ public record HudSettings(boolean visible, double opacity, double scale, int max
     }
 
     public HudSettings withScale(double value) {
-        return new HudSettings(visible, opacity, value, maxRows, showBackground, sort, compact);
+        return new HudSettings(visible, opacity, value, maxRows, showBackground, sort, compact, offsetX, offsetY);
     }
 
     /** 缩放 +/- 一档（0.1×）。 */
@@ -96,7 +102,7 @@ public record HudSettings(boolean visible, double opacity, double scale, int max
     }
 
     public HudSettings withMaxRows(int value) {
-        return new HudSettings(visible, opacity, scale, value, showBackground, sort, compact);
+        return new HudSettings(visible, opacity, scale, value, showBackground, sort, compact, offsetX, offsetY);
     }
 
     /** 下一档行数（8 → 12 → 16 → 8）。 */
@@ -107,11 +113,11 @@ public record HudSettings(boolean visible, double opacity, double scale, int max
     }
 
     public HudSettings withShowBackground(boolean value) {
-        return new HudSettings(visible, opacity, scale, maxRows, value, sort, compact);
+        return new HudSettings(visible, opacity, scale, maxRows, value, sort, compact, offsetX, offsetY);
     }
 
     public HudSettings withSort(SortMode value) {
-        return new HudSettings(visible, opacity, scale, maxRows, showBackground, value, compact);
+        return new HudSettings(visible, opacity, scale, maxRows, showBackground, value, compact, offsetX, offsetY);
     }
 
     public HudSettings toggleSort() {
@@ -120,7 +126,7 @@ public record HudSettings(boolean visible, double opacity, double scale, int max
 
     /** 1.3.0：紧凑模式（行高 18 → 14）。 */
     public HudSettings withCompact(boolean value) {
-        return new HudSettings(visible, opacity, scale, maxRows, showBackground, sort, value);
+        return new HudSettings(visible, opacity, scale, maxRows, showBackground, sort, value, offsetX, offsetY);
     }
 
     public HudSettings toggleCompact() {
@@ -136,6 +142,40 @@ public record HudSettings(boolean visible, double opacity, double scale, int max
         return HudLayout.iconSize(compact);
     }
 
+    /** 1.3.1：改位置（不可变）。 */
+    public HudSettings withOffset(int x, int y) {
+        return new HudSettings(visible, opacity, scale, maxRows, showBackground, sort, compact, x, y);
+    }
+
+    /** 重置回默认位置 (4, 4)。 */
+    public HudSettings resetOffset() {
+        return withOffset(DEFAULT_OFFSET_X, DEFAULT_OFFSET_Y);
+    }
+
+    /**
+     * 把位置夹到屏幕内（**按缩放后的实际尺寸**算，保证面板完整可见）。
+     *
+     * @param guiWidth  当前 GUI 宽（{@code GuiGraphicsExtractor.guiWidth()}）
+     * @param guiHeight 当前 GUI 高
+     * @param panelWidth  已乘缩放的宽
+     * @param panelHeight 已乘缩放的高
+     */
+    public HudSettings clampToScreen(int guiWidth, int guiHeight, int panelWidth, int panelHeight) {
+        int maxX = Math.max(0, guiWidth - Math.max(0, panelWidth));
+        int maxY = Math.max(0, guiHeight - Math.max(0, panelHeight));
+        int x = Math.max(0, Math.min(maxX, offsetX));
+        int y = Math.max(0, Math.min(maxY, offsetY));
+        return x == offsetX && y == offsetY ? this : withOffset(x, y);
+    }
+
+    /** 屏幕/缩放下允许的最大 x（0 表示面板比屏幕还宽）。 */
+    public static int maxOffsetX(int guiWidth, int panelWidth) {
+        return Math.max(0, guiWidth - Math.max(0, panelWidth));
+    }
+
+    public static int maxOffsetY(int guiHeight, int panelHeight) {
+        return Math.max(0, guiHeight - Math.max(0, panelHeight));
+    }
     // ------------------------------------------------------------ 渲染用
 
     /** 背景板 alpha（0-255）：opacity 直接乘上去。 */
@@ -168,6 +208,8 @@ public record HudSettings(boolean visible, double opacity, double scale, int max
         json.put("showBackground", showBackground);
         json.put("sort", sort.jsonValue());
         json.put("compact", compact);
+        json.put("offsetX", offsetX);
+        json.put("offsetY", offsetY);
         return json;
     }
 
@@ -180,12 +222,14 @@ public record HudSettings(boolean visible, double opacity, double scale, int max
         boolean visible = Json.boolOr(json, "visible", base.visible());
         boolean showBackground = Json.boolOr(json, "showBackground", base.showBackground());
         boolean compact = Json.boolOr(json, "compact", base.compact());
+        int offsetX = (int) Json.numLenient(json, "offsetX", base.offsetX());
+        int offsetY = (int) Json.numLenient(json, "offsetY", base.offsetY());
         double opacity = numOr(json.get("opacity"), base.opacity());
         double scale = numOr(json.get("scale"), base.scale());
         int maxRows = (int) Json.numLenient(json, "maxRows", base.maxRows());
         SortMode sort = SortMode.fromString(Json.strOrNull(json, "sort"));
         // 构造器里统一 clamp，所以越界值会被夹回来
-        return new HudSettings(visible, opacity, scale, maxRows, showBackground, sort, compact);
+        return new HudSettings(visible, opacity, scale, maxRows, showBackground, sort, compact, offsetX, offsetY);
     }
 
     private static double numOr(Object value, double fallback) {

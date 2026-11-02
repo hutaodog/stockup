@@ -145,6 +145,12 @@ public class SettingsScreen extends Screen {
                 () -> settings().withShowBackground(!settings().showBackground())));
         addRenderableWidget(button(x, y + 144, 96, "排序：" + s.sort().displayName(),
                 () -> settings().withSort(settings().sort().next())));
+        // 1.3.1：位置调整
+        addRenderableWidget(button(x, y + 168, 96, "调整位置…", null, () -> {
+            if (minecraft != null) {
+                minecraft.setScreenAndShow(new HudPositionScreen(session, this));
+            }
+        }));
     }
 
     private void initKeys() {
@@ -194,8 +200,20 @@ public class SettingsScreen extends Screen {
     }
 
     private Button button(int x, int y, int w, String label, java.util.function.Supplier<HudSettings> next) {
+        return button(x, y, w, label, next, null);
+    }
+
+    /** {@code action} 非空时按钮不写设置、只执行动作（比如「调整位置…」）。 */
+    private Button button(int x, int y, int w, String label, java.util.function.Supplier<HudSettings> next,
+                          Runnable action) {
         Button button = Button.builder(Component.literal(label), b -> {
-            apply(next.get());
+            if (action != null) {
+                action.run();
+                return;
+            }
+            if (next != null) {
+                apply(next.get());
+            }
             rebuildWidgets();
         }).bounds(x, y, w, 18).build();
         button.active = editable();
@@ -267,8 +285,11 @@ public class SettingsScreen extends Screen {
         g.text(font, "行高 " + s.rowHeight() + "px", panelX + 150 + 104, y + 101, TEXT_DIM, true);
         g.text(font, "背景板", panelX + PAD, y + 125, TEXT, true);
         g.text(font, "排序方式", panelX + PAD, y + 149, TEXT, true);
-        g.text(font, "（透明度 5% 一档、缩放 0.1× 一档；左上锚点固定，放大不会跑出屏幕）",
-                panelX + PAD, y + 170, TEXT_DIM, true);
+        g.text(font, "HUD 位置", panelX + PAD, y + 173, TEXT, true);
+        g.text(font, "(" + s.offsetX() + ", " + s.offsetY() + ")",
+                panelX + 150 + 104, y + 173, GREEN, true);
+        g.text(font, "（透明度 5% 一档、缩放 0.1× 一档；位置越界会自动夹回屏幕内）",
+                panelX + PAD, y + 194, TEXT_DIM, true);
     }
 
     private void drawKeys(GuiGraphicsExtractor g) {

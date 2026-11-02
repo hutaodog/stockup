@@ -111,6 +111,75 @@ public final class HudLayout {
         return new Metrics(cols, rows, colWidth, width, height, rowH, iconSize(compact), visible, overflow, compact);
     }
 
+    // ------------------------------------------------------------ 位置（1.3.1）
+
+    /** 四角把手的边长（像素）。 */
+    public static final int HANDLE = 3;
+
+    /** 缩放后的面板宽（像素，屏幕坐标）。 */
+    public static int scaledWidth(Metrics m, double scale) {
+        return (int) Math.round(m.width() * HudSettings.clamp(scale, HudSettings.MIN_SCALE, HudSettings.MAX_SCALE));
+    }
+
+    /** 缩放后的面板高。 */
+    public static int scaledHeight(Metrics m, double scale) {
+        return (int) Math.round(m.height() * HudSettings.clamp(scale, HudSettings.MIN_SCALE, HudSettings.MAX_SCALE));
+    }
+
+    /** 面板左上角的实际绘制坐标（按缩放后的尺寸夹在屏幕内），返回 {@code [x, y]}。 */
+    public static int[] position(HudSettings settings, Metrics m, int guiWidth, int guiHeight) {
+        HudSettings safe = settings == null ? HudSettings.defaults() : settings;
+        int w = scaledWidth(m, safe.scale());
+        int h = scaledHeight(m, safe.scale());
+        HudSettings clamped = safe.clampToScreen(guiWidth, guiHeight, w, h);
+        return new int[] {clamped.offsetX(), clamped.offsetY()};
+    }
+
+    /**
+     * 拖动换算：起点 + 鼠标位移（都是 GUI 坐标像素），再夹回屏幕内。
+     *
+     * <p>鼠标位移本身就是 GUI 坐标，1:1 相加即可；缩放影响的是**面板尺寸**（可移动范围），
+     * 所以用缩放后的宽高来夹，避免"放大后位置算错"。
+     */
+    public static int[] dragTo(int startX, int startY, double mouseDx, double mouseDy,
+                               Metrics m, double scale, int guiWidth, int guiHeight) {
+        int w = scaledWidth(m, scale);
+        int h = scaledHeight(m, scale);
+        int maxX = HudSettings.maxOffsetX(guiWidth, w);
+        int maxY = HudSettings.maxOffsetY(guiHeight, h);
+        int x = (int) Math.round(startX + mouseDx);
+        int y = (int) Math.round(startY + mouseDy);
+        return new int[] {Math.max(0, Math.min(maxX, x)), Math.max(0, Math.min(maxY, y))};
+    }
+
+    /** 面板矩形 {@code [x1, y1, x2, y2]}（拖动可见区/命中判定用）。 */
+    public static int[] drawArea(HudSettings settings, Metrics m, int guiWidth, int guiHeight) {
+        int[] pos = position(settings, m, guiWidth, guiHeight);
+        int w = scaledWidth(m, settings.scale());
+        int h = scaledHeight(m, settings.scale());
+        return new int[] {pos[0], pos[1], pos[0] + w, pos[1] + h};
+    }
+
+    /** 鼠标点是否落在面板矩形内。 */
+    public static boolean hitTest(double mouseX, double mouseY, int[] area) {
+        return area != null && area.length == 4
+                && mouseX >= area[0] && mouseX < area[2]
+                && mouseY >= area[1] && mouseY < area[3];
+    }
+
+    /** 四角把手的位置（左上/右上/左下/右下），每个是把手左上角坐标。 */
+    public static int[][] handles(int[] area) {
+        int x1 = area[0];
+        int y1 = area[1];
+        int x2 = area[2];
+        int y2 = area[3];
+        int half = HANDLE / 2;
+        return new int[][] {
+                {x1 - half, y1 - half}, {x2 - half, y1 - half},
+                {x1 - half, y2 - half}, {x2 - half, y2 - half}
+        };
+    }
+
     // ------------------------------------------------------------ 进度
 
     /** 总体进度（千分比 0..1000，整数，方便纯 Java 断言）。 */

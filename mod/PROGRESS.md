@@ -170,6 +170,22 @@
     **如实说明没能验证的部分**：HUD 只在**世界里**渲染，而这里没有可进的服务器/存档，所以"有任务/无任务两种 HUD 绘制、四个标签页点击切换、改 compact 后行高变化"这三项需要人手在游戏里看；它们的几何/文案/状态逻辑已由 159 个纯 Java 用例覆盖（含面板宽高精确值、行高 14/18、标签切换），Screen 与 HUD 的绘制本身只验证到"能编译、能启动、无异常"。
 74. **反向验证（1.3.0）**：同时把 ① `HudLayout.columnWidth` 的 clamp 去掉（直接 return 200）、② `rowHeight` 改回恒为 18 → 复跑：**4 条变红** —— `②列宽 clamp`（`expected: <120> but was: <200>`）、`③面板尺寸`（宽度算错）、`⑤紧凑模式`（`expected: <14> but was: <18>`）、`⑨hud.compact`（`紧凑行高 14 ==> expected: <14> but was: <18>`）；改回后 build+test 双双绿。
 
+---
+
+## 第九轮：可拖拽调整 HUD 位置 → **1.3.1**
+
+75. **① `HudSettings` 增加位置**：记录追加 `offsetX` / `offsetY`（默认 4 / 4，构造器保证非负）；新增 `withOffset(x,y)`、`resetOffset()`、`clampToScreen(guiW, guiH, panelW, panelH)`（**按缩放后的实际尺寸**夹：`0 ≤ x ≤ guiW-panelW`）、静态 `maxOffsetX/maxOffsetY`；JSON 写/读 `offsetX`/`offsetY`，**旧配置缺字段补默认、不算损坏**；读取时也做 clamp（`HudLayout.position` 每次绘制都按当前 GUI 宽高重新夹，所以"屏幕尺寸/缩放变了"不会把面板留在屏幕外）。
+76. **② `HudLayout` 支持位置**：新增 `scaledWidth/scaledHeight`、`position(settings, metrics, guiW, guiH)`、`dragTo(startX, startY, mouseDx, mouseDy, metrics, scale, guiW, guiH)`（拖动换算：起点 + 鼠标位移，再按**放大后的面板尺寸**夹）、`drawArea(...)`、`hitTest(...)`、`handles(...)`（四角把手）、`HANDLE=3`。HUD 绘制从固定的 (4,4) 改成读 offset（`StockupHud.renderWith(g, session, settings, allowPlaceholder)`，同时支持"强制可见 + 占位行"，给位置界面复用同一个面板）。
+77. **③④ 设置界面 + 新界面**：「外观」页新增一行 `HUD 位置 (x, y)` + 按钮「调整位置…」→ 打开新的 `HudPositionScreen`：压暗背景 + **实时绘制真实 HUD**（按当前透明度/缩放/紧凑/排序，没数据就画 3 行占位）+ 1px 高亮描边 + 四角小方块把手；左键在面板内按下拖动实时移动（`mouseDragged` 用位移增量，自动夹屏；拖动期间 `mouseClicked` 直接返回 true，不触发外部点击）；底部「确认 / 重置默认 / 取消」，Esc = 取消并还原打开前坐标；顶部一行提示 + 实时坐标与可用范围。
+    **状态与换算都在 core**：`HudPositionDraft`（原坐标、当前坐标、`moveBy/moveTo/resetToDefault/cancel/commit/isDirty`，构造时就把越界坐标夹回来）。
+78. **⑤ 与 scale 联动**：`dragTo` 与 `position` 都用 `scaledWidth/Height` 算可移动范围 —— 实测用例：1000 宽的屏幕下 1.0× 最大 x=638，2.0× 只剩 276，同一段拖动位移在 2.0× 时会被夹到 276。
+79. **新增用例 11 个（159 → 170，`HudPositionTest`）**：① 默认 (4,4)（大窗口原样、小窗口 x 夹 0）② offset 持久化往返（写回文件后读回 120/77，JSON 里是数字）③ 越界 clamp（负数、超屏、大屏右/下边界）④ 屏幕变小后重新夹住 ⑤ 缩放 2.0 时范围与拖动换算 ⑥ 重置回 (4,4) ⑦ `HudLayout` 用 offset 定位（drawArea/hitTest/handles 四角）⑧ 旧配置缺 offset 补默认（含负值存量被夹到 0）⑨ 紧凑模式下可拖区域 158 高、可用范围更大 ⑩ 取消还原/确认才写设置/拖动夹屏 + 草稿创建时就夹。
+80. **`.\gradlew.bat build`** → `BUILD SUCCESSFUL`，产物 **`build\libs\stockup-1.3.1.jar`（217,970 B）**，jar 内 `"version":"1.3.1"`、**`icon.png` 仍为 7,772 字节（一张 PNG 都没动）**；旧 1.3.0 产物已删。`.\gradlew.bat test --rerun-tasks` → **tests=170 failures=0 errors=0 skipped=0**。
+81. **实机自测（runClient 一次）**：无 crash；日志 `读到的 HUD 设置：{…, compact=true, offsetX=120, offsetY=90}`（位置字段能读能存）；`FATAL/Crash/stockup.*Exception/NoSuchMethod/NoClassDefFound/IllegalArgument` 命中 0。
+    **如实说明**：拖动交互、位置界面观感需要人手在游戏里看（我没有输入注入手段）；夹取/换算/取消/重置这些逻辑由 170 个用例覆盖，`HudPositionScreen` 只验证到能编译、能启动、无异常。
+82. **反向验证（1.3.1）**：同时把 ① `clampToScreen` 改成直接 `return this`（不夹）、② `resetToDefault` 改成 `moveTo(0,0)` → 复跑：**5 条变红**（`①默认位置`、`③越界 clamp`、`④屏幕变小`、`⑥重置回默认`、`⑩草稿创建时夹住`）；改回后 build+test 双双绿。
+
+
 
 
 

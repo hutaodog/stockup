@@ -10,6 +10,13 @@ import { jsonFetch, loginViaPairCode, startTestServer, uploadProject, type TestS
 const SINGLE_12GT = 'F:\\ddddddd\\单输出12gt.litematic'
 const WAREHOUSE = 'F:\\桌面文件2\\schematics\\仓库.litematic'
 
+/**
+ * 单输出12gt 里投影有 54 种**方块**，按投影 mod 的口径（Block.asItem()）归并后是 53 种**材料**
+ * —— 其中有若干方块属于同一个物品（告示牌与其墙上变体、液体与桶之类）。
+ */
+const SINGLE_12GT_KINDS = 53
+const SINGLE_12GT_BLOCK_KINDS = 54
+
 let srv: TestServer
 let projectId = 0
 const used = new Set<string>()
@@ -57,12 +64,12 @@ describe('判据 6：健康检查', () => {
 })
 
 describe('判据 3：导入投影（multipart 字段名 file）', () => {
-  it('POST /api/v1/projects 上传 单输出12gt.litematic → 3212 块 / 54 种', async () => {
+  it('POST /api/v1/projects 上传 单输出12gt.litematic → 3212 块 / 53 种材料（54 种方块归并后）', async () => {
     const r = await uploadProject(srv.base, SINGLE_12GT)
     expect(r.status).toBe(200)
     expect(r.body.ok).toBe(true)
     expect(r.body.materialCount).toBe(3212)
-    expect(r.body.materialKinds).toBe(54)
+    expect(r.body.materialKinds).toBe(SINGLE_12GT_KINDS)
     expect(r.body.selfCheck.ok).toBe(true)
     projectId = r.body.projectId
   })
@@ -73,14 +80,14 @@ describe('判据 3：导入投影（multipart 字段名 file）', () => {
     const p = r.body.projects.find((x: any) => x.id === projectId)
     expect(p).toBeTruthy()
     expect(p.materialCount).toBe(3212)
-    expect(p.materialKinds).toBe(54)
+    expect(p.materialKinds).toBe(SINGLE_12GT_KINDS)
   })
 
-  it('材料真落库：material 表 54 行、需求合计 = 3212', () => {
+  it('材料真落库：material 表 53 行、需求合计 = 3212（不折算）', () => {
     const d = db()
     try {
       const row = d.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(demand),0) AS s FROM material WHERE project_id = ?').get(projectId) as any
-      expect(row.c).toBe(54)
+      expect(row.c).toBe(SINGLE_12GT_KINDS)
       expect(row.s).toBe(3212)
     } finally {
       d.close()
@@ -91,7 +98,7 @@ describe('判据 3：导入投影（multipart 字段名 file）', () => {
     const d = db()
     try {
       const rows = d.prepare('SELECT demand, prepared FROM material WHERE project_id = ?').all(projectId) as any[]
-      expect(rows.length).toBe(54)
+      expect(rows.length).toBe(SINGLE_12GT_KINDS)
       for (const r of rows) expect(r.prepared).toBe(Math.ceil(r.demand * 1.25))
     } finally {
       d.close()
@@ -153,7 +160,7 @@ describe('冻结契约：鉴权（token 错 → 401）', () => {
 describe('认领（可认领量 / 防超领）', () => {
   it('材料清单：cap === ceil(demand × 倍率)，可认领 = cap - taken', async () => {
     const materials = await fetchMaterials()
-    expect(materials.length).toBe(54)
+    expect(materials.length).toBe(SINGLE_12GT_KINDS)
     for (const m of materials) {
       expect(m.cap).toBe(Math.ceil(m.demand * 1.25))
       expect(m.remaining).toBe(m.cap - m.taken)
@@ -419,7 +426,7 @@ describe('控制台端点：进度 / 成员 / 设置', () => {
   it('进度：4 张卡 + 分类 + 明细，数字与库一致', async () => {
     const r = await jsonFetch(`${srv.base}/api/console/projects/${projectId}/progress`)
     expect(r.status).toBe(200)
-    expect(r.body.cards.kinds.total).toBe(54)
+    expect(r.body.cards.kinds.total).toBe(SINGLE_12GT_KINDS)
     expect(r.body.cards.kinds.multiplier).toBe(1.25)
     expect(r.body.totals.demand).toBe(3212)
     const sumPrepared = r.body.materials.reduce((a: number, m: any) => a + m.prepared, 0)
@@ -428,7 +435,7 @@ describe('控制台端点：进度 / 成员 / 设置', () => {
     expect(r.body.totals.taken).toBe(sumTaken)
     expect(Array.isArray(r.body.categories)).toBe(true)
     expect(r.body.categories.length).toBeGreaterThan(0)
-    expect(r.body.materials.length).toBe(54)
+    expect(r.body.materials.length).toBe(SINGLE_12GT_KINDS)
     const d = db()
     try {
       const row = d.prepare('SELECT COALESCE(SUM(prepared),0) AS p, COALESCE(SUM(taken),0) AS t FROM material WHERE project_id=?').get(projectId) as any
