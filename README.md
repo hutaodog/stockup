@@ -41,9 +41,11 @@ DSH_WEB_NO_VITE=1 HOST=127.0.0.1 PORT=8787 SESSION_TTL_MINUTES=525600 npm start
 
 **给玩家：直接下载现成的 jar**（不用自己编译）
 
+> 当前最新客户端版本是 **2.0.7**（`stockup-2.0.7.jar`）；`mod/` 目录仍保留旧的 1.3.x 源码，2.0.7 的源码快照随 Release 附在 `stockup-2.0.7-sources.jar`。
+
 👉 <https://github.com/hutaodog/stockup/releases/latest>
 
-下载 `stockup-1.0.0.jar` 丢进 `.minecraft/mods/` 即可（环境要求：Minecraft **26.2** + Fabric Loader ≥ 0.19.5 + Fabric API + Java 25）。
+下载 `stockup-2.0.7.jar` 丢进 `.minecraft/mods/` 即可（环境要求：Minecraft **26.2** + Fabric Loader ≥ 0.19.5 + Fabric API + Java 25）。
 
 **自己编译**：
 
