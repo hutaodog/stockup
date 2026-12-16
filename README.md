@@ -41,7 +41,7 @@ DSH_WEB_NO_VITE=1 HOST=127.0.0.1 PORT=8787 SESSION_TTL_MINUTES=525600 npm start
 
 **给玩家：直接下载现成的 jar**（不用自己编译）
 
-> 当前最新客户端版本是 **2.0.9**（`stockup-2.0.9.jar`）；`mod/` 目录仍保留旧的 1.3.x 源码，2.0.9 的源码快照随 Release 附在 `stockup-2.0.9-sources.jar`。本版修复跨维度时反复提示「旧会话已关闭」的问题。xty
+> 当前最新客户端版本是 **2.0.9**（`stockup-2.0.9.jar`）；`mod/` 目录仍保留旧的 1.3.x 源码，2.0.9 的源码快照随 Release 附在 `stockup-2.0.9-sources.jar`。本版修复跨维度时反复提示「旧会话已关闭」的问题。
 
 👉 <https://github.com/hutaodog/stockup/releases/latest>
 
